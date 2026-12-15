@@ -1,5 +1,5 @@
 import { createContext, useState, useEffect, useCallback, useRef, type ReactNode } from "react";
-import { startAuth, exchangeCode, refreshAccessToken, type TokenResult } from "./oauth";
+import { startAuth, exchangeCode, refreshAccessToken, clearPkceVerifier, type TokenResult } from "./oauth";
 
 const STORAGE_TOKEN = "googlehealth_token";
 const STORAGE_USER_ID = "googlehealth_user_id";
@@ -62,14 +62,24 @@ export function needsRefreshOnMount(stored: { refreshToken: string | null; expir
 export function AuthProvider({ children }: { children: ReactNode }) {
     const stored = readStorage();
     const shouldRefresh = needsRefreshOnMount(stored);
+    const expiredWithoutRefresh = !!(
+        stored.token &&
+        !stored.refreshToken &&
+        stored.expiryMs > 0 &&
+        Date.now() >= stored.expiryMs
+    );
     // Don't expose stale credentials — wait for refresh to complete before
     // consumers see a token.  This prevents auto-fetch from firing with an
     // expired access token that hasn't been refreshed yet.
-    const [token, setToken] = useState<string | null>(shouldRefresh ? null : stored.token);
-    const [userId, setUserId] = useState<string | null>(shouldRefresh ? null : stored.userId);
+    const hideStored = shouldRefresh || expiredWithoutRefresh;
+    const [token, setToken] = useState<string | null>(hideStored ? null : stored.token);
+    const [userId, setUserId] = useState<string | null>(hideStored ? null : stored.userId);
     const [loading, setLoading] = useState(shouldRefresh);
     const [error, setError] = useState<string | null>(null);
     const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const refreshInFlightRef = useRef<Promise<void> | null>(null);
+
+    const performRefreshRef = useRef<(refreshToken: string) => Promise<void>>(async () => {});
 
     const applyToken = useCallback((result: TokenResult) => {
         const expiryMs = writeStorage(result);
@@ -82,31 +92,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshTimerRef.current = setTimeout(() => {
             const currentRefresh = localStorage.getItem(STORAGE_REFRESH_TOKEN);
             if (!currentRefresh) return;
-            refreshAccessToken(currentRefresh)
+            void performRefreshRef.current(currentRefresh);
+        }, delay);
+    }, []);
+
+    const performRefresh = useCallback(
+        (refreshToken: string): Promise<void> => {
+            if (refreshInFlightRef.current) return refreshInFlightRef.current;
+
+            const promise = refreshAccessToken(refreshToken)
                 .then((result) => {
                     // Some providers may not return refresh_token on refresh; keep current one.
                     if (!result.refreshToken) {
-                        result.refreshToken = currentRefresh;
+                        result.refreshToken = refreshToken;
                     }
                     applyToken(result);
+                    setError(null);
                 })
                 .catch(() => {
                     // Refresh failed — clear token so user sees sign-in prompt
                     clearStorage();
                     setToken(null);
                     setUserId(null);
+                })
+                .finally(() => {
+                    refreshInFlightRef.current = null;
                 });
-        }, delay);
-    }, []);
+
+            refreshInFlightRef.current = promise;
+            return promise;
+        },
+        [applyToken]
+    );
+
+    useEffect(() => {
+        performRefreshRef.current = performRefresh;
+    }, [performRefresh]);
 
     // On mount: handle OAuth callback OR silently refresh an expired stored token
     useEffect(() => {
         const url = new URL(window.location.href);
-        const code = url.searchParams.get("code");
+        const oauthError = url.searchParams.get("error");
+        if (oauthError) {
+            const errorDescription = url.searchParams.get("error_description");
+            url.searchParams.delete("error");
+            url.searchParams.delete("error_description");
+            url.searchParams.delete("state");
+            window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+            clearPkceVerifier();
+            setError(errorDescription ? `${oauthError}: ${errorDescription}` : oauthError);
+            return;
+        }
 
+        const code = url.searchParams.get("code");
         if (code) {
             url.searchParams.delete("code");
-            window.history.replaceState({}, "", url.pathname);
+            url.searchParams.delete("state");
+            url.searchParams.delete("scope");
+            url.searchParams.delete("authuser");
+            url.searchParams.delete("prompt");
+            window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
 
             setLoading(true);
             exchangeCode(code)
@@ -121,29 +166,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
         }
 
-        // No OAuth code — check whether stored token needs a silent refresh
-        const { refreshToken, expiryMs } = readStorage();
+        // No OAuth code — check whether stored token needs a silent refresh or is expired
+        const { token: storedToken, userId: storedUserId, refreshToken, expiryMs } = readStorage();
         if (refreshToken && Date.now() >= expiryMs - REFRESH_BEFORE_MS) {
             setLoading(true);
-            refreshAccessToken(refreshToken)
-                .then((result) => {
-                    if (!result.refreshToken) result.refreshToken = refreshToken;
-                    applyToken(result);
-                    setError(null);
-                })
-                .catch(() => {
-                    clearStorage();
-                    setToken(null);
-                    setUserId(null);
-                })
-                .finally(() => setLoading(false));
-        } else if (token && expiryMs) {
+            performRefresh(refreshToken).finally(() => setLoading(false));
+        } else if (storedToken && !refreshToken && expiryMs > 0 && Date.now() >= expiryMs) {
+            clearStorage();
+            setToken(null);
+            setUserId(null);
+        } else if (storedToken && expiryMs) {
             // Token still valid — set up the refresh timer for it
             applyToken({
-                accessToken: token,
+                accessToken: storedToken,
                 expiresIn: Math.round((expiryMs - Date.now()) / 1000),
                 refreshToken: refreshToken ?? "",
-                userId: userId ?? "",
+                userId: storedUserId ?? "",
             });
         }
     }, []);
@@ -161,22 +199,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (document.visibilityState === "visible") {
                 const { refreshToken, expiryMs } = readStorage();
                 if (refreshToken && Date.now() >= expiryMs - REFRESH_BEFORE_MS) {
-                    refreshAccessToken(refreshToken)
-                        .then((result) => {
-                            if (!result.refreshToken) result.refreshToken = refreshToken;
-                            applyToken(result);
-                        })
-                        .catch(() => {
-                            clearStorage();
-                            setToken(null);
-                            setUserId(null);
-                        });
+                    void performRefresh(refreshToken);
                 }
             }
         };
         document.addEventListener("visibilitychange", handleVisibility);
         return () => document.removeEventListener("visibilitychange", handleVisibility);
-    }, [applyToken]);
+    }, [performRefresh]);
 
     const signIn = useCallback(async () => {
         try {

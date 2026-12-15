@@ -50,13 +50,20 @@ async function computeChallenge(verifier: string): Promise<string> {
     return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+const PKCE_VERIFIER_KEY = "pkce_verifier";
+
+export function clearPkceVerifier(): void {
+    sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+    localStorage.removeItem(PKCE_VERIFIER_KEY);
+}
+
 /**
  * Start the OAuth PKCE authorization flow.
  * Generates a verifier, stores it, and redirects to Google.
  */
 export async function startAuth(): Promise<void> {
     const verifier = generateVerifier();
-    localStorage.setItem("pkce_verifier", verifier);
+    sessionStorage.setItem(PKCE_VERIFIER_KEY, verifier);
 
     const challenge = await computeChallenge(verifier);
     const clientId = getClientId();
@@ -118,25 +125,27 @@ async function postToTokenEndpoint(body: URLSearchParams): Promise<TokenResult> 
  * Called after the OAuth redirect with ?code=... in the URL.
  */
 export async function exchangeCode(code: string): Promise<TokenResult> {
-    const verifier = localStorage.getItem("pkce_verifier");
+    const verifier = sessionStorage.getItem(PKCE_VERIFIER_KEY) ?? localStorage.getItem(PKCE_VERIFIER_KEY);
     if (!verifier) throw new Error("No PKCE verifier found in session");
 
-    const clientId = getClientId();
-    const clientSecret = getClientSecret();
-    const redirectUri = getRedirectUri();
+    try {
+        const clientId = getClientId();
+        const clientSecret = getClientSecret();
+        const redirectUri = getRedirectUri();
 
-    const body = new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: redirectUri,
-        code_verifier: verifier,
-    });
+        const body = new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: redirectUri,
+            code_verifier: verifier,
+        });
 
-    const result = await postToTokenEndpoint(body);
-    localStorage.removeItem("pkce_verifier");
-    return result;
+        return await postToTokenEndpoint(body);
+    } finally {
+        clearPkceVerifier();
+    }
 }
 
 /**
