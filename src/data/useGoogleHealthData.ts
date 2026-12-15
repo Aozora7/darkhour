@@ -6,7 +6,7 @@ import demoData from "./demo-data.json";
 import { fetchAllSleepRecords, fetchNewSleepRecords } from "../api/googlehealth/api";
 import { getCachedRecords, getLatestDateOfSleep, putRecords, clearUserCache } from "../api/googlehealth/cache";
 import type { GoogleHealthSleepDataPoint } from "../api/googlehealth/types";
-import { cacheScope, type DataSourceFamilyId } from "../api/googlehealth/types";
+import { cacheScope, dataPointId, type DataSourceFamilyId } from "../api/googlehealth/types";
 import { parseGoogleHealthDataPoints } from "../api/googlehealth/parse";
 
 export interface GoogleHealthDataState {
@@ -48,7 +48,7 @@ export function useGoogleHealthData(): GoogleHealthDataState {
     const [fetchProgress, setFetchProgress] = useState("");
     const [accountNotLinked, setAccountNotLinked] = useState(false);
 
-    const rawRecordsRef = useRef<GoogleHealthSleepDataPoint[]>([]);
+    const rawRecordsRef = useRef<Map<string, GoogleHealthSleepDataPoint>>(new Map());
     const fetchAbortRef = useRef<AbortController | null>(null);
 
     const setRecords = useCallback((recs: SleepRecord[]) => {
@@ -80,6 +80,7 @@ export function useGoogleHealthData(): GoogleHealthDataState {
                 }
             }
 
+            rawRecordsRef.current = new Map();
             setRecordsRaw(sortAndDedup(allRecords));
             setError(null);
         } catch (err: unknown) {
@@ -91,6 +92,7 @@ export function useGoogleHealthData(): GoogleHealthDataState {
 
     const startFetch = useCallback(
         async (token: string, userId: string, family: DataSourceFamilyId) => {
+            fetchAbortRef.current?.abort();
             const abortController = new AbortController();
             fetchAbortRef.current = abortController;
             setFetching(true);
@@ -101,23 +103,35 @@ export function useGoogleHealthData(): GoogleHealthDataState {
             const scope = cacheScope(userId, family);
             const newRawRecords: GoogleHealthSleepDataPoint[] = [];
 
+            const addRawRecords = (points: GoogleHealthSleepDataPoint[]) => {
+                for (const dp of points) {
+                    const key =
+                        dataPointId(dp) ?? `${dp.sleep?.interval?.startTime ?? ""}-${rawRecordsRef.current.size}`;
+                    rawRecordsRef.current.set(key, dp);
+                }
+            };
+
             try {
                 const cachedRaw = await getCachedRecords(scope);
+                if (abortController.signal.aborted) return;
+
+                rawRecordsRef.current = new Map();
                 if (cachedRaw.length > 0) {
-                    rawRecordsRef.current = [...cachedRaw];
+                    addRawRecords(cachedRaw);
                     const parsed = parseGoogleHealthDataPoints(cachedRaw);
                     setRecords(parsed);
                     setFetchProgress(`Loaded ${cachedRaw.length} cached records. Checking for new data...`);
                 } else {
-                    rawRecordsRef.current = [];
                     setRecords([]);
                     setFetchProgress("Starting...");
                 }
 
                 const latestDate = await getLatestDateOfSleep(scope);
+                if (abortController.signal.aborted) return;
 
                 const onPageData = (pageRecords: GoogleHealthSleepDataPoint[], totalSoFar: number, page: number) => {
-                    rawRecordsRef.current.push(...pageRecords);
+                    if (abortController.signal.aborted) return;
+                    addRawRecords(pageRecords);
                     newRawRecords.push(...pageRecords);
                     const parsed = parseGoogleHealthDataPoints(pageRecords);
                     appendRecords(parsed);
@@ -135,17 +149,16 @@ export function useGoogleHealthData(): GoogleHealthDataState {
                 }
 
                 if (newRawRecords.length > 0) {
-                    setFetchProgress(
-                        `Done: ${rawRecordsRef.current.length} total records (${newRawRecords.length} new)`
-                    );
+                    setFetchProgress(`Done: ${rawRecordsRef.current.size} total records (${newRawRecords.length} new)`);
                 } else if (cachedRaw.length > 0) {
-                    setFetchProgress(`Up to date: ${rawRecordsRef.current.length} records`);
+                    setFetchProgress(`Up to date: ${rawRecordsRef.current.size} records`);
                 } else {
-                    setFetchProgress(`Done: ${rawRecordsRef.current.length} records loaded`);
+                    setFetchProgress(`Done: ${rawRecordsRef.current.size} records loaded`);
                 }
             } catch (err: unknown) {
+                if (fetchAbortRef.current !== abortController) return;
                 if (err instanceof DOMException && err.name === "AbortError") {
-                    setFetchProgress(`Stopped: ${rawRecordsRef.current.length} records kept`);
+                    setFetchProgress(`Stopped: ${rawRecordsRef.current.size} records kept`);
                 } else {
                     const message = err instanceof Error ? err.message : "Fetch failed";
                     if (message.includes("ACCOUNT_NOT_LINKED")) {
@@ -156,8 +169,10 @@ export function useGoogleHealthData(): GoogleHealthDataState {
                     }
                 }
             } finally {
-                setFetching(false);
-                fetchAbortRef.current = null;
+                if (fetchAbortRef.current === abortController) {
+                    setFetching(false);
+                    fetchAbortRef.current = null;
+                }
 
                 if (newRawRecords.length > 0) {
                     putRecords(scope, newRawRecords).catch((err: unknown) =>
@@ -177,8 +192,8 @@ export function useGoogleHealthData(): GoogleHealthDataState {
         (recordsToExport?: SleepRecord[]) => {
             const exportData = recordsToExport
                 ? { sleep: recordsToExport }
-                : rawRecordsRef.current.length > 0
-                  ? { sleep: rawRecordsRef.current }
+                : rawRecordsRef.current.size > 0
+                  ? { sleep: Array.from(rawRecordsRef.current.values()) }
                   : { sleep: records };
             const json = JSON.stringify(exportData, null, 2);
             const blob = new Blob([json], { type: "application/json" });
@@ -195,7 +210,7 @@ export function useGoogleHealthData(): GoogleHealthDataState {
     const clearCache = useCallback(
         async (userId: string, family: DataSourceFamilyId) => {
             await clearUserCache(cacheScope(userId, family));
-            rawRecordsRef.current = [];
+            rawRecordsRef.current = new Map();
             setRecords([]);
             setFetchProgress("");
             setAccountNotLinked(false);
@@ -204,13 +219,14 @@ export function useGoogleHealthData(): GoogleHealthDataState {
     );
 
     const loadDemoData = useCallback(() => {
+        rawRecordsRef.current = new Map();
         const parsed = parseSleepData(demoData);
         setRecords(parsed);
         setFetchProgress(`Demo data loaded (${parsed.length} records)`);
     }, [setRecords]);
 
     const reset = useCallback(() => {
-        rawRecordsRef.current = [];
+        rawRecordsRef.current = new Map();
         setRecords([]);
         setFetchProgress("");
         setAccountNotLinked(false);

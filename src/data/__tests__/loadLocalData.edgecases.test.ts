@@ -277,10 +277,10 @@ describe("parseSleepData — sleepScore handling", () => {
         expect(records[0]!.sleepScore).toBe(0.75);
     });
 
-    it("defaults sleepScore to 0 for exported format without it", () => {
+    it("computes sleepScore for exported format when missing", () => {
         const data = [makeExportedRecord({ sleepScore: undefined })];
         const records = parseSleepData(data);
-        expect(records[0]!.sleepScore).toBe(0);
+        expect(records[0]!.sleepScore).toBeGreaterThan(0);
     });
 });
 

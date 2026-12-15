@@ -1,6 +1,12 @@
 import type { GoogleHealthSleepDataPoint } from "./types";
 import { dataPointId } from "./types";
-import { browserOffsetMinutes, parseUtcOffset, toInstant, zonedDateStr } from "../../utils/zonedTime";
+import {
+    browserOffsetMinutes,
+    parseUtcOffset,
+    resolveWallOffset,
+    toInstant,
+    zonedDateStr,
+} from "../../utils/zonedTime";
 
 interface CachedGoogleHealthRecord extends GoogleHealthSleepDataPoint {
     /**
@@ -15,12 +21,12 @@ interface CachedGoogleHealthRecord extends GoogleHealthSleepDataPoint {
 const DB_NAME = "darkhour-cache";
 /**
  * v2 — the app reads from the `reconcile` endpoint, which omits subordinate
- * records from overlapping sync batches. Cached v1 records came from `list` and
- * can include both a winner and its subordinate, which cannot be reconciled away
- * client-side (they have different IDs, so logId dedup keeps both). The store is
- * therefore cleared on upgrade so the next fetch rebuilds it from `reconcile`.
+ * records from overlapping sync batches.
+ * v3 — composite primary key `["_userId", "name"]` so overlapping
+ * `dataSourceFamily` partitions (which share record `name`s) never overwrite
+ * each other in IndexedDB.
  */
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = "sleepRecords";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -59,16 +65,16 @@ function getDb(): Promise<IDBDatabase> {
 
         request.onupgradeneeded = (event) => {
             const db = request.result;
-            const tx = request.transaction;
 
+            if (db.objectStoreNames.contains(STORE_NAME) && event.oldVersion < 3) {
+                // Recreate store to switch keyPath from "name" to ["_userId", "name"]
+                // and drop pre-reconcile / collided records.
+                db.deleteObjectStore(STORE_NAME);
+            }
             if (!db.objectStoreNames.contains(STORE_NAME)) {
-                // We use 'name' as the unique key, derived from the resource name
-                const store = db.createObjectStore(STORE_NAME, { keyPath: "name" });
+                const store = db.createObjectStore(STORE_NAME, { keyPath: ["_userId", "name"] });
                 store.createIndex("userId", "_userId", { unique: false });
                 store.createIndex("userId_dateOfSleep", ["_userId", "dateOfSleep"], { unique: false });
-            } else if (event.oldVersion < DB_VERSION && tx) {
-                // Drop pre-reconcile records; see DB_VERSION.
-                tx.objectStore(STORE_NAME).clear();
             }
         };
 
@@ -83,7 +89,16 @@ function getDb(): Promise<IDBDatabase> {
             request.onsuccess = () => request.result.close();
         };
 
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+            const db = request.result;
+            // Release the connection if another tab opens a newer schema version
+            // so we don't wedge that tab's upgrade in `onblocked`.
+            db.onversionchange = () => {
+                db.close();
+                dbPromise = null;
+            };
+            resolve(db);
+        };
         request.onerror = () => {
             dbPromise = null;
             reject(request.error);
@@ -169,16 +184,18 @@ export async function putRecords(scope: string, records: GoogleHealthSleepDataPo
 
                 // Index on the day the sleep was *recorded* in, not the UTC day, so
                 // the incremental-fetch watermark tracks the subject's own calendar.
-                const offset = parseUtcOffset(record.sleep?.interval?.startUtcOffset) ?? browserOffsetMinutes();
-                const startMs = record.sleep?.interval?.startTime
-                    ? toInstant(record.sleep.interval.startTime, offset).getTime()
-                    : Date.now();
+                const startTime = record.sleep?.interval?.startTime;
+                const offset =
+                    parseUtcOffset(record.sleep?.interval?.startUtcOffset) ??
+                    (startTime ? resolveWallOffset(startTime) : browserOffsetMinutes());
+                const startMs = startTime ? toInstant(startTime, offset).getTime() : Number.NaN;
                 const dateOfSleep = Number.isFinite(startMs) ? zonedDateStr(startMs, offset) : "";
                 store.put({ ...record, name: id, _userId: scope, dateOfSleep });
             }
 
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error ?? new Error("Transaction aborted"));
         });
     } catch (err) {
         console.warn("[googlehealthCache] putRecords failed:", err);
@@ -207,6 +224,7 @@ export async function clearUserCache(scope: string): Promise<void> {
 
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error ?? new Error("Transaction aborted"));
         });
     } catch (err) {
         console.warn("[googlehealthCache] clearUserCache failed:", err);

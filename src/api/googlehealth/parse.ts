@@ -1,6 +1,7 @@
 import type { SleepLevelEntry, SleepRecord, SleepStageLevel, SleepStages } from "../types";
 import type { GoogleHealthSleepDataPoint, GoogleHealthSleepStage } from "./types";
 import { dataPointId } from "./types";
+import { calculateSleepScore } from "../../models/calculateSleepScore";
 import {
     browserOffsetMinutes,
     parseUtcOffset,
@@ -39,21 +40,23 @@ function buildStageData(
     fallbackOffset: OffsetMinutes
 ): SleepLevelEntry[] {
     if (!stages || stages.length === 0) return [];
-    return stages
-        .map((s) => {
-            const offset = parseUtcOffset(s.startUtcOffset) ?? fallbackOffset;
-            // Normalise to an absolute instant so downstream rendering never has
-            // to guess which zone a zone-less wall-clock string belongs to.
-            const startMs = toInstant(s.startTime, offset).getTime();
-            const endMs = toInstant(s.endTime, parseUtcOffset(s.endUtcOffset) ?? offset).getTime();
-            const seconds = Math.max(0, Math.round((endMs - startMs) / 1000));
-            return {
-                dateTime: new Date(startMs).toISOString(),
-                level: parseStageLevel(s.type),
-                seconds,
-            };
-        })
-        .filter((x) => x.seconds > 0);
+    const entries: SleepLevelEntry[] = [];
+    for (const s of stages) {
+        const offset = parseUtcOffset(s.startUtcOffset) ?? fallbackOffset;
+        // Normalise to an absolute instant so downstream rendering never has
+        // to guess which zone a zone-less wall-clock string belongs to.
+        const startMs = toInstant(s.startTime, offset).getTime();
+        const endMs = toInstant(s.endTime, parseUtcOffset(s.endUtcOffset) ?? offset).getTime();
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
+        const seconds = Math.max(0, Math.round((endMs - startMs) / 1000));
+        if (seconds <= 0) continue;
+        entries.push({
+            dateTime: new Date(startMs).toISOString(),
+            level: parseStageLevel(s.type),
+            seconds,
+        });
+    }
+    return entries;
 }
 
 function buildStagesSummary(dataPoint: GoogleHealthSleepDataPoint): SleepStages | undefined {
@@ -97,8 +100,10 @@ export function parseGoogleHealthDataPoint(dp: GoogleHealthSleepDataPoint): Slee
 
     // Wall-clock + recorded offset -> absolute instant. This is the step that was
     // previously missing: `new Date(startTime)` silently used the browser's zone.
-    const start = interval?.startTime ? toInstant(interval.startTime, startOffset) : new Date(0);
-    const end = interval?.endTime ? toInstant(interval.endTime, endOffset) : new Date(0);
+    const parsedStart = interval?.startTime ? toInstant(interval.startTime, startOffset) : new Date(0);
+    const parsedEnd = interval?.endTime ? toInstant(interval.endTime, endOffset) : new Date(0);
+    const start = Number.isFinite(parsedStart.getTime()) ? parsedStart : new Date(0);
+    const end = Number.isFinite(parsedEnd.getTime()) ? parsedEnd : new Date(0);
     const durationMs = Math.max(0, end.getTime() - start.getTime());
 
     const minutesAsleep = Number.parseInt(dp.sleep?.summary?.minutesAsleep ?? "0", 10) || 0;
@@ -129,6 +134,7 @@ export function parseGoogleHealthDataPoint(dp: GoogleHealthSleepDataPoint): Slee
     if (stages) record.stages = stages;
 
     record.stageData = buildStageData(dp.sleep?.stages, startOffset);
+    record.sleepScore = calculateSleepScore(record);
 
     return record;
 }

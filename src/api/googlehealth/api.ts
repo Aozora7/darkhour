@@ -56,7 +56,9 @@ async function fetchPaged(
     let pageToken = "";
 
     while (true) {
-        if (signal?.aborted) break;
+        if (signal?.aborted) {
+            throw signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
+        }
 
         const query = new URLSearchParams();
         if (pageToken) query.set("pageToken", pageToken);

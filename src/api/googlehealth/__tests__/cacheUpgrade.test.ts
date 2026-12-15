@@ -121,4 +121,29 @@ describe("existing v1 cache after deploy", () => {
         expect(read.timedOut).toBe(false);
         if (!read.timedOut) expect(read.value).toEqual([]);
     });
+
+    it("stores the same record name independently across family partitions", async () => {
+        const shared = {
+            name: "users/u1/dataTypes/sleep/dataPoints/shared-1",
+            sleep: {
+                interval: {
+                    startTime: "2024-03-01 23:00:00",
+                    startUtcOffset: "0s",
+                    endTime: "2024-03-02 07:00:00",
+                    endUtcOffset: "0s",
+                },
+            },
+        };
+        await cache.putRecords("u1::all-sources", [shared]);
+        await cache.putRecords("u1::google-wearables", [shared]);
+
+        const allSources = await cache.getCachedRecords("u1::all-sources");
+        const wearables = await cache.getCachedRecords("u1::google-wearables");
+        expect(allSources).toHaveLength(1);
+        expect(wearables).toHaveLength(1);
+
+        await cache.clearUserCache("u1::google-wearables");
+        expect(await cache.getCachedRecords("u1::all-sources")).toHaveLength(1);
+        expect(await cache.getCachedRecords("u1::google-wearables")).toHaveLength(0);
+    });
 });

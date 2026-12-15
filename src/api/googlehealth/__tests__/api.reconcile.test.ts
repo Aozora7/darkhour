@@ -93,7 +93,9 @@ describe("reconcile endpoint", () => {
         });
         const { fetchAllSleepRecords } = await importApi();
 
-        await fetchAllSleepRecords("token", "all-sources", undefined, controller.signal);
+        await expect(fetchAllSleepRecords("token", "all-sources", undefined, controller.signal)).rejects.toMatchObject({
+            name: "AbortError",
+        });
 
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
