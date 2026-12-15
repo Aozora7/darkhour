@@ -130,13 +130,15 @@ function correctEndEdge(
         if (!lastDataState) return;
 
         const lastDataClockHour = normalizeAngle(lastDataState.smoothedPhase);
+        const forecastSlope = Math.max(-1.5, Math.min(3.0, regressionTau - 24));
+        const forecastTau = 24 + forecastSlope;
 
         for (let localD = lastDataLocalDay + 1; localD <= totalDays; localD++) {
             const state = states[localD];
             if (!state) continue;
 
             const dist = localD - lastDataLocalDay;
-            const forecastClockHour = lastDataClockHour + slope * dist;
+            const forecastClockHour = lastDataClockHour + forecastSlope * dist;
 
             const currentClockHour = normalizeAngle(state.smoothedPhase);
             let correction = forecastClockHour - currentClockHour;
@@ -144,7 +146,7 @@ function correctEndEdge(
             while (correction < -12) correction += 24;
 
             state.smoothedPhase += correction;
-            state.smoothedTau = regressionTau;
+            state.smoothedTau = forecastTau;
         }
     }
 }

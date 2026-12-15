@@ -69,25 +69,32 @@ export function mergeSegmentResults(
         anchorCount += seg.anchorCount;
     }
 
-    const overlayMids: { x: number; y: number; w: number }[] = [];
-    let prevMid = -Infinity;
+    // Compute weighted linear regression slope within each contiguous segment
+    // (avoiding lost 24h phase wraps across multi-week gaps), then combine
+    // segment slopes weighted by each segment's total confidence.
+    let weightedSlopeSum = 0;
+    let totalSegWeight = 0;
 
-    for (const day of allDays) {
-        if (day.isForecast || day.isGap) continue;
-        let mid = (day.nightStartHour + day.nightEndHour) / 2;
+    for (const seg of segments) {
+        const overlayMids: { x: number; y: number; w: number }[] = [];
+        let prevMid = -Infinity;
 
-        if (prevMid > -Infinity) {
-            while (mid - prevMid > 12) mid -= 24;
-            while (prevMid - mid > 12) mid += 24;
+        for (const day of seg.days) {
+            if (day.isForecast || day.isGap) continue;
+            let mid = (day.nightStartHour + day.nightEndHour) / 2;
+
+            if (prevMid > -Infinity) {
+                while (mid - prevMid > 12) mid -= 24;
+                while (prevMid - mid > 12) mid += 24;
+            }
+
+            const globalD = Math.round((zonedDayStartMs(day.date, globalOffset) - globalFirstDateMs) / MS_PER_DAY);
+            overlayMids.push({ x: globalD, y: mid, w: day.confidenceScore });
+            prevMid = mid;
         }
 
-        const globalD = Math.round((zonedDayStartMs(day.date, globalOffset) - globalFirstDateMs) / MS_PER_DAY);
-        overlayMids.push({ x: globalD, y: mid, w: day.confidenceScore });
-        prevMid = mid;
-    }
+        if (overlayMids.length < 2) continue;
 
-    let globalTau: number;
-    if (overlayMids.length >= 2) {
         let sumW = 0,
             sumWX = 0,
             sumWY = 0,
@@ -103,13 +110,12 @@ export function mergeSegmentResults(
         const denom = sumW * sumWXX - sumWX * sumWX;
         if (denom !== 0 && sumW !== 0) {
             const slope = (sumW * sumWXY - sumWX * sumWY) / denom;
-            globalTau = 24 + slope;
-        } else {
-            globalTau = 24;
+            weightedSlopeSum += slope * sumW;
+            totalSegWeight += sumW;
         }
-    } else {
-        globalTau = 24;
     }
+
+    const globalTau = totalSegWeight > 0 ? 24 + weightedSlopeSum / totalSegWeight : 24;
     const globalDrift = globalTau - 24;
 
     allResiduals.sort((a, b) => a - b);

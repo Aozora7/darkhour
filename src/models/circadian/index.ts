@@ -27,12 +27,6 @@ registerAlgorithm(csfAlgorithm);
 
 export const DEFAULT_ALGORITHM_ID = CSF_ALGORITHM_ID;
 
-const isDevMode = typeof import.meta.env !== "undefined" && import.meta.env.DEV;
-const isNodeCLI = typeof window === "undefined";
-if (isDevMode || isNodeCLI) {
-    //optional algorithms for development
-}
-
 export function analyzeWithAlgorithm(
     algorithmId: string,
     records: SleepRecord[],
@@ -41,7 +35,9 @@ export function analyzeWithAlgorithm(
     const algorithm = getAlgorithm(algorithmId);
     if (!algorithm) {
         throw new Error(
-            `Unknown algorithm: ${algorithmId}. Available: ${Object.keys(listAlgorithms().map((a) => a.id)).join(", ")}`
+            `Unknown algorithm: ${algorithmId}. Available: ${listAlgorithms()
+                .map((a) => a.id)
+                .join(", ")}`
         );
     }
     return algorithm.analyze(records, extraDays);

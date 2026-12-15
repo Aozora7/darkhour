@@ -158,7 +158,7 @@ export function computePeriodogram(
                 }
             }
 
-            if (indices.length >= MIN_ANCHORS) {
+            if (indices.length >= MIN_ANCHORS && totalW > 0) {
                 windows.push({ indices, totalW });
             }
         }
@@ -179,7 +179,7 @@ export function computePeriodogram(
             tw += weights[i]!;
             tw2 += weights[i]! * weights[i]!;
         }
-        return (tw * tw) / tw2;
+        return tw2 > 0 ? (tw * tw) / tw2 : 1;
     });
     windowSizes.sort((a, b) => a - b);
     const medianNeff = windowSizes[Math.floor(windowSizes.length / 2)]!;

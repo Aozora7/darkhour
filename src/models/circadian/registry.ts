@@ -24,8 +24,3 @@ export function getAlgorithm(id: string): CircadianAlgorithm | undefined {
 export function listAlgorithms(): CircadianAlgorithm[] {
     return Object.values(ALGORITHMS);
 }
-
-export function getDefaultAlgorithm(): CircadianAlgorithm | undefined {
-    const ids = Object.keys(ALGORITHMS);
-    return ids.length > 0 ? ALGORITHMS[ids[0]!] : undefined;
-}

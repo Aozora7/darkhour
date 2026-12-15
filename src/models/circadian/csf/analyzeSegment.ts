@@ -1,7 +1,7 @@
 import type { SleepRecord } from "../../../api/types";
 import type { CircadianDay } from "../types";
 import type { CSFConfig, SegmentResult } from "./types";
-import { DEFAULT_CONFIG, TAU_MIN, TAU_MAX, createSmoothingConfig } from "./types";
+import { DEFAULT_CONFIG, MIN_ANCHORS, createSmoothingConfig } from "./types";
 import { smoothDurations } from "../durationSmoothing";
 import { prepareAnchors } from "./anchors";
 import { forwardPass, rtsSmoother, normalizeAngle, circularDiff } from "./filter";
@@ -25,7 +25,7 @@ export function analyzeSegment(
     if (records.length === 0) return null;
 
     const anchors = prepareAnchors(records, globalFirstDateMs);
-    if (anchors.length < 2) return null;
+    if (anchors.length < MIN_ANCHORS) return null;
 
     const firstAnchor = anchors[0]!;
     const lastAnchor = anchors[anchors.length - 1]!;
@@ -74,8 +74,8 @@ export function analyzeSegment(
         const dateStr = zonedDateStr(globalFirstDateMs + globalD * MS_PER_DAY, globalOffset);
 
         const predictedMid = state.smoothedPhase;
-        const localTau = state.smoothedTau;
-        const localDrift = localTau - 24;
+        const clampedDrift = Math.max(-1.5, Math.min(3.0, state.smoothedTau - 24));
+        const clampedTau = 24 + clampedDrift;
 
         const anchor = anchorByDay.get(globalD);
         const isForecast = globalD > segLastDay - extraDays;
@@ -99,8 +99,8 @@ export function analyzeSegment(
             nightEndHour: normalizedMid + halfDur,
             confidenceScore: confScore,
             confidence: confScore >= 0.6 ? "high" : confScore >= 0.3 ? "medium" : "low",
-            localTau: Math.max(TAU_MIN, Math.min(TAU_MAX, localTau)),
-            localDrift: Math.max(-1.5, Math.min(3.0, localDrift)),
+            localTau: clampedTau,
+            localDrift: clampedDrift,
             anchorSleep: anchor?.record,
             isForecast,
             isGap: false,

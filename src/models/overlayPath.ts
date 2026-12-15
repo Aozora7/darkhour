@@ -82,7 +82,7 @@ export function unwrapMidpointForEditor(newMid: number, refMid: number, dayGap: 
  * Interpolate control points into per-day overlay values.
  *
  * - Piecewise linear between consecutive control points
- * - Flat extrapolation beyond first/last point
+ * - Days outside the first/last control point range are skipped (no extrapolation)
  * - Control point midpoints are stored unwrapped; output preserves unwrapped values
  */
 export function interpolateOverlay(
@@ -101,6 +101,7 @@ export function interpolateOverlay(
 
     const result: OverlayDay[] = [];
     const halfWindow = sleepWindowHours / 2;
+    const cpDayNums = sorted.map((cp) => daysBetween(startDate, cp.date));
 
     for (let i = 0; i <= totalDays; i++) {
         const date = addDays(startDate, i);
@@ -114,8 +115,6 @@ export function interpolateOverlay(
             if (date !== sorted[0]!.date) continue;
             mid = sorted[0]!.midpointHour;
         } else {
-            const cpDayNums = sorted.map((cp) => daysBetween(startDate, cp.date));
-
             // Outside control point range: skip (no extrapolation)
             if (dayNum < cpDayNums[0]! || dayNum > cpDayNums[cpDayNums.length - 1]!) {
                 continue;

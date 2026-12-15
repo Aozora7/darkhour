@@ -55,26 +55,29 @@ export function buildActogramRows(
     if (records.length === 0) return [];
 
     const offset = referenceOffset(records);
-    const first = records[0]!;
-    const last = records[records.length - 1]!;
+    let minStartMs = Infinity;
+    let maxEndMs = -Infinity;
+    for (const r of records) {
+        const s = r.startTime.getTime();
+        const e = r.endTime.getTime();
+        if (s < minStartMs) minStartMs = s;
+        if (e > maxEndMs) maxEndMs = e;
+    }
+
     // Generate all calendar days in the reference frame, plus forecast days
     const rows: ActogramRow[] = [];
-    const firstDay = zonedDateStr(first.startTime.getTime(), offset);
-    const totalDays =
+    const firstDay = zonedDateStr(minStartMs, offset);
+    const totalDays = Math.max(
+        1,
         Math.round(
-            (zonedDayStartMs(zonedDateStr(last.endTime.getTime(), offset), offset) -
-                zonedDayStartMs(firstDay, offset)) /
-                MS_PER_DAY
-        ) + 1;
+            (zonedDayStartMs(zonedDateStr(maxEndMs, offset), offset) - zonedDayStartMs(firstDay, offset)) / MS_PER_DAY
+        ) + 1
+    );
 
     for (let i = 0; i < totalDays + extraDays; i++) {
         const date = addDaysToDateStr(firstDay, i);
         rows.push({ date, blocks: [], startMs: zonedDayStartMs(date, offset) });
     }
-
-    // Map date string to row index for fast lookup
-    const dateIndex = new Map<string, number>();
-    rows.forEach((row, i) => dateIndex.set(row.date, i));
 
     // Place each sleep record into overlapping day rows
     const originMs = rows[0]!.startMs;
@@ -126,17 +129,25 @@ export function buildTauRows(
     extraDays = 0,
     sortDirection: "newest" | "oldest" = "newest"
 ): ActogramRow[] {
-    if (records.length === 0) return [];
+    if (records.length === 0 || !Number.isFinite(tau) || tau <= 0) return [];
 
     const offset = referenceOffset(records);
     const tauMs = tau * MS_PER_HOUR;
 
-    // Start from midnight of the first record's day, in the reference frame
-    const originMs = zonedDayStartMs(zonedDateStr(records[0]!.startTime.getTime(), offset), offset);
-    const lastDate = records[records.length - 1]!.endTime;
-    const lastMs = lastDate.getTime() + extraDays * MS_PER_DAY;
+    let minStartMs = Infinity;
+    let maxEndMs = -Infinity;
+    for (const r of records) {
+        const s = r.startTime.getTime();
+        const e = r.endTime.getTime();
+        if (s < minStartMs) minStartMs = s;
+        if (e > maxEndMs) maxEndMs = e;
+    }
 
-    const rowCount = Math.ceil((lastMs - originMs) / tauMs);
+    // Start from midnight of the first record's day, in the reference frame
+    const originMs = zonedDayStartMs(zonedDateStr(minStartMs, offset), offset);
+    const lastMs = maxEndMs + extraDays * MS_PER_DAY;
+
+    const rowCount = Math.max(1, Math.ceil((lastMs - originMs) / tauMs));
     const rows: ActogramRow[] = [];
 
     for (let i = 0; i < rowCount; i++) {
