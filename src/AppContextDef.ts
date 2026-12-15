@@ -74,6 +74,8 @@ export interface AppState {
     // Date filter
     filterStart: number;
     filterEnd: number;
+    datePreset: number | null;
+    setDatePreset: (preset: number | null) => void;
     handleFilterChange: (start: number, end: number) => void;
 
     // Schedule overlay

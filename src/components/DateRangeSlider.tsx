@@ -1,6 +1,5 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useAppContext } from "../useAppContext";
-import { usePersistedState } from "../usePersistedState";
 import { addDaysToDateStr } from "../utils/zonedTime";
 
 /**
@@ -9,7 +8,8 @@ import { addDaysToDateStr } from "../utils/zonedTime";
  * Commits values only on pointerup to avoid expensive re-renders.
  */
 export default function DateRangeSlider() {
-    const { totalDays, filterStart, filterEnd, handleFilterChange, firstDateStr, data } = useAppContext();
+    const { totalDays, filterStart, filterEnd, setDatePreset, handleFilterChange, firstDateStr, data } =
+        useAppContext();
     const disabled = data.fetching;
     const startDay = filterStart;
     const endDay = filterEnd || totalDays;
@@ -19,16 +19,13 @@ export default function DateRangeSlider() {
     const [localEnd, setLocalEnd] = useState(endDay);
     const draggingRef = useRef(false);
 
-    // Persisted preset: number of days (30/90/180/365), 0 = All, null = custom/no preset
-    const [savedPreset, setSavedPreset] = usePersistedState<number | null>("viz.datePreset", null);
-
     // Sync local state when committed values change externally
     useEffect(() => {
-        if (!draggingRef.current && savedPreset === null) {
+        if (!draggingRef.current) {
             setLocalStart(startDay);
             setLocalEnd(endDay);
         }
-    }, [startDay, endDay, savedPreset]);
+    }, [startDay, endDay]);
 
     const handleStartChange = useCallback(
         (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -51,8 +48,7 @@ export default function DateRangeSlider() {
     const commitValues = useCallback(() => {
         draggingRef.current = false;
         handleFilterChange(localStart, localEnd);
-        setSavedPreset(null);
-    }, [localStart, localEnd, handleFilterChange, setSavedPreset]);
+    }, [localStart, localEnd, handleFilterChange]);
 
     // Compute the date label for a given day index
     const dayLabel = useCallback(
@@ -93,34 +89,16 @@ export default function DateRangeSlider() {
             const start = Math.max(0, totalDays - days);
             setLocalStart(start);
             setLocalEnd(totalDays);
-            handleFilterChange(start, totalDays);
-            setSavedPreset(days);
+            setDatePreset(days);
         },
-        [totalDays, handleFilterChange, setSavedPreset]
+        [totalDays, setDatePreset]
     );
 
     const applyAll = useCallback(() => {
         setLocalStart(0);
         setLocalEnd(totalDays);
-        handleFilterChange(0, totalDays);
-        setSavedPreset(0);
-    }, [totalDays, handleFilterChange, setSavedPreset]);
-
-    // Reapply saved preset when totalDays changes (e.g. on reload/data fetch)
-    useEffect(() => {
-        if (totalDays > 1 && savedPreset !== null) {
-            if (savedPreset === 0) {
-                setLocalStart(0);
-                setLocalEnd(totalDays);
-                handleFilterChange(0, totalDays);
-            } else {
-                const start = Math.max(0, totalDays - savedPreset);
-                setLocalStart(start);
-                setLocalEnd(totalDays);
-                handleFilterChange(start, totalDays);
-            }
-        }
-    }, [totalDays, savedPreset, handleFilterChange]);
+        setDatePreset(0);
+    }, [totalDays, setDatePreset]);
 
     if (totalDays <= 1) return null;
 

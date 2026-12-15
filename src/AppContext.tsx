@@ -88,9 +88,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         autoFetchedRef.current = false;
     }, [auth.token]);
 
-    // Date range filter state
-    const [filterStart, setFilterStart] = useState(0);
-    const [filterEnd, setFilterEnd] = useState(0);
+    // Date range filter state:
+    // - datePreset: number of days (30/60/90/180/365), 0 = All, null = custom/no preset
+    // - customFilterStart/End: only used when datePreset === null after user drags slider
+    const [datePreset, setDatePreset] = usePersistedState<number | null>("viz.datePreset", null);
+    const [customFilterStart, setCustomFilterStart] = useState(0);
+    const [customFilterEnd, setCustomFilterEnd] = useState(0);
 
     // ── Derived values ──────────────────────────────────────────
 
@@ -106,29 +109,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return zonedDateStr(data.records[0]!.startTime.getTime(), referenceOffset(data.records));
     }, [data.records]);
 
-    // Keep filter range in sync with totalDays during progressive fetch or dataset changes
-    const prevTotalDaysRef = useRef(0);
-    useEffect(() => {
-        const prev = prevTotalDaysRef.current;
-        if (totalDays === prev) return;
-        prevTotalDaysRef.current = totalDays;
-        setFilterStart((prevStart) => {
-            setFilterEnd((prevEnd) => {
-                const wasFullRange = prev === 0 || (prevStart === 0 && prevEnd >= prev);
-                if (wasFullRange) return totalDays;
-                return Math.min(prevEnd, totalDays);
-            });
-            return prev === 0 || (prevStart === 0 && filterEnd >= prev)
-                ? 0
-                : Math.min(prevStart, Math.max(0, Math.min(filterEnd, totalDays) - 1));
-        });
-    }, [totalDays, filterEnd]);
+    const { filterStart, filterEnd } = useMemo(() => {
+        if (totalDays === 0) return { filterStart: 0, filterEnd: 0 };
+        if (datePreset === 0) return { filterStart: 0, filterEnd: totalDays };
+        if (datePreset !== null && datePreset > 0) {
+            return { filterStart: Math.max(0, totalDays - datePreset), filterEnd: totalDays };
+        }
+        if (customFilterStart === 0 && customFilterEnd === 0) {
+            return { filterStart: 0, filterEnd: totalDays };
+        }
+        const end = Math.min(customFilterEnd, totalDays);
+        const start = Math.min(customFilterStart, Math.max(0, end - 1));
+        return { filterStart: start, filterEnd: end };
+    }, [totalDays, datePreset, customFilterStart, customFilterEnd]);
 
     const filteredRecords = useMemo(() => {
         if (data.records.length === 0 || totalDays === 0) return data.records;
-        const clampedEnd = Math.min(filterEnd, totalDays);
-        const clampedStart = Math.min(filterStart, Math.max(0, clampedEnd - 1));
-        if ((clampedStart === 0 && clampedEnd >= totalDays) || (filterStart === 0 && filterEnd === 0)) {
+        if (filterStart === 0 && filterEnd >= totalDays) {
             return data.records;
         }
 
@@ -136,16 +133,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // slider's day indices line up with the rows it is filtering.
         const offset = referenceOffset(data.records);
         const baseMs = zonedDayStartMs(firstDateStr, offset);
-        const rangeStartMs = baseMs + clampedStart * MS_PER_DAY;
-        const rangeEndMs = baseMs + clampedEnd * MS_PER_DAY;
+        const rangeStartMs = baseMs + filterStart * MS_PER_DAY;
+        const rangeEndMs = baseMs + filterEnd * MS_PER_DAY;
 
         return data.records.filter((r) => r.endTime.getTime() > rangeStartMs && r.startTime.getTime() < rangeEndMs);
     }, [data.records, filterStart, filterEnd, totalDays, firstDateStr]);
 
-    const handleFilterChange = useCallback((start: number, end: number) => {
-        setFilterStart(start);
-        setFilterEnd(end);
-    }, []);
+    const handleFilterChange = useCallback(
+        (start: number, end: number) => {
+            setDatePreset(null);
+            setCustomFilterStart(start);
+            setCustomFilterEnd(end);
+        },
+        [setDatePreset]
+    );
 
     const [forecastDays, setForecastDays] = usePersistedState<number>("viz.forecastDays", 0);
     const [circadianAlgorithmId, setCircadianAlgorithmId] = usePersistedState<string>(
@@ -248,6 +249,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             effectiveRowHeight,
             filterStart,
             filterEnd,
+            datePreset,
+            setDatePreset,
             handleFilterChange,
             showSchedule,
             setShowSchedule,
@@ -293,6 +296,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             effectiveRowHeight,
             filterStart,
             filterEnd,
+            datePreset,
+            setDatePreset,
             handleFilterChange,
             showSchedule,
             showScheduleEditor,
