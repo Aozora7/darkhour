@@ -1,9 +1,10 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { scaleLinear } from "d3-scale";
 import type { ActogramRow } from "../../models/actogramData";
 import type { ActogramConfig } from "./useActogramRenderer";
 import type { OverlayControlPoint } from "../../models/overlayPath";
 import { unwrapMidpointForEditor } from "../../models/overlayPath";
+import { MS_PER_DAY, zonedDayStartMs } from "../../utils/zonedTime";
 
 /** Gutter width added to the left of the actogram for editor handles */
 export const EDITOR_GUTTER = 20;
@@ -137,7 +138,7 @@ export function useOverlayEditor(
 
     const onMouseDown = useCallback(
         (e: React.MouseEvent<HTMLCanvasElement>) => {
-            if (!enabled) return;
+            if (!enabled || e.button !== 0) return;
             const rect = e.currentTarget.getBoundingClientRect();
             const cx = e.clientX - rect.left;
             const cy = e.clientY - rect.top;
@@ -228,6 +229,19 @@ export function useOverlayEditor(
         },
         [enabled, pixelToCoord, controlPoints, setControlPoints]
     );
+
+    // Cancel drag if mouse is released outside the canvas
+    useEffect(() => {
+        if (!enabled) return;
+        const handleWindowMouseUp = () => {
+            if (dragRef.current) {
+                dragRef.current = null;
+                canvasRef.current?.dispatchEvent(new Event("editor-drag"));
+            }
+        };
+        window.addEventListener("mouseup", handleWindowMouseUp);
+        return () => window.removeEventListener("mouseup", handleWindowMouseUp);
+    }, [enabled, canvasRef]);
 
     const onContextMenu = useCallback(
         (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -425,7 +439,5 @@ function drawWrappingSegment(
 // ── Utility ─────────────────────────────────────────────────────────
 
 function daysBetween(a: string, b: string): number {
-    const da = new Date(a + "T00:00:00");
-    const db = new Date(b + "T00:00:00");
-    return Math.round((db.getTime() - da.getTime()) / 86_400_000);
+    return Math.round((zonedDayStartMs(b, 0) - zonedDayStartMs(a, 0)) / MS_PER_DAY);
 }

@@ -21,9 +21,25 @@ export default function Periodogram() {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
-    const anchors = useMemo(() => buildPeriodogramAnchors(filteredRecords), [filteredRecords]);
+    const anchors = useMemo(
+        () => (showPeriodogram ? buildPeriodogramAnchors(filteredRecords) : []),
+        [filteredRecords, showPeriodogram]
+    );
 
-    const result = useMemo<PeriodogramResult>(() => computePeriodogram(anchors), [anchors]);
+    const result = useMemo<PeriodogramResult>(
+        () =>
+            showPeriodogram
+                ? computePeriodogram(anchors)
+                : {
+                      points: [],
+                      trimmedPoints: [],
+                      peakPeriod: 24,
+                      peakPower: 0,
+                      significanceThreshold: 0,
+                      power24h: 0,
+                  },
+        [anchors, showPeriodogram]
+    );
 
     const [resizeKey, setResizeKey] = useState(0);
 
@@ -212,15 +228,16 @@ export default function Periodogram() {
     }, [result, showPeriodogram, resizeKey]);
 
     // Resize handler
+    const hasPoints = result.trimmedPoints.length > 0;
     useEffect(() => {
-        if (!showPeriodogram) return;
+        if (!showPeriodogram || !hasPoints) return;
         const container = containerRef.current;
         if (!container) return;
 
         const observer = new ResizeObserver(() => setResizeKey((k) => k + 1));
         observer.observe(container);
         return () => observer.disconnect();
-    }, [showPeriodogram]);
+    }, [showPeriodogram, hasPoints]);
 
     // Tooltip handler
     const getTooltipInfo = useCallback(
@@ -290,7 +307,16 @@ export default function Periodogram() {
             {tooltip && (
                 <div
                     className="pointer-events-none fixed z-50 rounded bg-gray-900 px-3 py-2 text-xs text-gray-200 shadow-lg"
-                    style={{ left: tooltip.x + 12, top: tooltip.y - 10 }}
+                    style={{
+                        left:
+                            typeof window !== "undefined" && tooltip.x + 160 > window.innerWidth
+                                ? Math.max(8, tooltip.x - 150)
+                                : tooltip.x + 12,
+                        top:
+                            typeof window !== "undefined" && tooltip.y + 70 > window.innerHeight
+                                ? Math.max(8, tooltip.y - 60)
+                                : Math.max(8, tooltip.y - 10),
+                    }}
                 >
                     <div>
                         <span className="text-gray-400">period: </span>

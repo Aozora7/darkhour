@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useMemo, useState } from "react";
 import { scaleLinear } from "d3-scale";
 import type { ActogramRow } from "../../models/actogramData";
 import { type CircadianDay } from "../../models/circadian";
@@ -110,9 +110,15 @@ function qualityColor(score: number): string {
 
 /** Format fractional hour (e.g. 23.5) as "23:30" */
 function formatHour(h: number): string {
-    const hr = Math.floor(((h % 24) + 24) % 24);
-    const min = Math.round((h - Math.floor(h)) * 60);
+    const totalMin = Math.round((((h % 24) + 24) % 24) * 60) % 1440;
+    const hr = Math.floor(totalMin / 60);
+    const min = totalMin % 60;
     return String(hr).padStart(2, "0") + ":" + String(min).padStart(2, "0");
+}
+
+function zonedHourOfDay(ms: number, offsetMinutes: number): number {
+    const shifted = ms + offsetMinutes * MS_PER_MINUTE;
+    return (((shifted % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY) / MS_PER_HOUR;
 }
 
 export function useActogramRenderer(
@@ -128,21 +134,49 @@ export function useActogramRenderer(
 ) {
     const internalRef = useRef<HTMLCanvasElement>(null);
     const canvasRef = options.canvasRef ?? internalRef;
-    const cfg = { ...DEFAULT_CONFIG, ...config };
+    const [resizeKey, setResizeKey] = useState(0);
+    const [dragRedrawKey, setDragRedrawKey] = useState(0);
+
+    const cfg = useMemo<ActogramConfig>(() => {
+        const merged = { ...DEFAULT_CONFIG, ...config };
+        const isTau = merged.tauHours !== 24;
+        if (merged.showDateLabels === true && merged.leftMargin === DEFAULT_CONFIG.leftMargin && !isTau) {
+            merged.leftMargin = 70;
+        }
+        if (isTau && merged.leftMargin === DEFAULT_CONFIG.leftMargin) {
+            merged.leftMargin = 110;
+        }
+        return merged;
+    }, [
+        config.doublePlot,
+        config.rowHeight,
+        config.colorMode,
+        config.tauHours,
+        config.leftMargin,
+        config.topMargin,
+        config.rightMargin,
+        config.bottomMargin,
+        config.showSchedule,
+        config.scheduleEntries,
+        config.sortDirection,
+        config.showDateLabels,
+        config.offsetMinutes,
+    ]);
+
     const offsetMinutes = cfg.offsetMinutes ?? inferOffsetFromRows(rows) ?? browserOffsetMinutes();
     const tauMode = cfg.tauHours !== 24;
     const baseHours = tauMode ? cfg.tauHours : 24;
     const hoursPerRow = cfg.doublePlot ? baseHours * 2 : baseHours;
     const newestFirst = cfg.sortDirection !== "oldest";
     const nextDayOffset = newestFirst ? -1 : 1;
-    // Adjust left margin based on label visibility and mode
-    if (cfg.showDateLabels === true && cfg.leftMargin === DEFAULT_CONFIG.leftMargin && !tauMode) {
-        cfg.leftMargin = 70;
-    }
-    if (tauMode && cfg.leftMargin === DEFAULT_CONFIG.leftMargin) {
-        // Wider left margin for tau mode labels ("YYYY-MM-DD HH:mm")
-        cfg.leftMargin = 110;
-    }
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(() => setResizeKey((k) => k + 1));
+        observer.observe(canvas);
+        return () => observer.disconnect();
+    }, [canvasRef, rows.length > 0]);
 
     const getTooltipInfo = useCallback(
         (canvasX: number, canvasY: number): Record<string, string> | null => {
@@ -160,6 +194,7 @@ export function useActogramRenderer(
                 .domain([0, hoursPerRow])
                 .range([cfg.leftMargin * dpr, cfg.leftMargin * dpr + plotWidth]);
             const hour = xScale.invert(x);
+            if (hour < 0 || hour > hoursPerRow) return null;
 
             // Find block at this hour
             // In double-plot mode, the right half shows the next day's data
@@ -210,7 +245,7 @@ export function useActogramRenderer(
                     // In tau mode, compute overlay position relative to row start
                     const nightStartAbsH = ((cd.nightStartHour % 24) + 24) % 24;
                     const nightEndAbsH = ((cd.nightEndHour % 24) + 24) % 24;
-                    const rowStartAbsH = (row.startMs % 86_400_000) / 3_600_000;
+                    const rowStartAbsH = zonedHourOfDay(row.startMs, offsetMinutes);
                     let ns = nightStartAbsH - rowStartAbsH;
                     let ne = nightEndAbsH - rowStartAbsH;
                     // Wrap into [0, baseHours) approximately
@@ -248,11 +283,16 @@ export function useActogramRenderer(
 
             return { date: row.date } as Record<string, string>;
         },
-        [rows, circadian, cfg, hoursPerRow]
+        [rows, circadian, cfg, hoursPerRow, offsetMinutes, tauMode, baseHours, nextDayOffset, canvasRef]
     );
 
-    // Store the render function in a ref so the editor-drag listener can call it
-    const renderRef = useRef<() => void>(() => {});
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const handleEditorDrag = () => setDragRedrawKey((k) => k + 1);
+        canvas.addEventListener("editor-drag", handleEditorDrag);
+        return () => canvas.removeEventListener("editor-drag", handleEditorDrag);
+    }, [canvasRef, rows.length > 0]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -431,7 +471,7 @@ export function useActogramRenderer(
                     // Tau mode: position night hours relative to row's start time
                     const nightStartAbsH = ((cd.nightStartHour % 24) + 24) % 24;
                     const nightEndAbsH = ((cd.nightEndHour % 24) + 24) % 24;
-                    const rowStartAbsH = (row.startMs % 86_400_000) / 3_600_000;
+                    const rowStartAbsH = zonedHourOfDay(row.startMs, offsetMinutes);
                     const nightDur = (((nightEndAbsH - nightStartAbsH) % 24) + 24) % 24;
 
                     let ns = nightStartAbsH - rowStartAbsH;
@@ -499,7 +539,7 @@ export function useActogramRenderer(
                     let dayMs = zonedDayStartMs(zonedDateStr(rowStartMs, offsetMinutes), offsetMinutes);
 
                     while (dayMs <= rowEndMs) {
-                        const jsDay = new Date(dayMs + 12 * MS_PER_HOUR).getUTCDay();
+                        const jsDay = new Date(dayMs + offsetMinutes * MS_PER_MINUTE + 12 * MS_PER_HOUR).getUTCDay();
                         const dayIndex = jsDay === 0 ? 6 : jsDay - 1;
 
                         for (const entry of cfg.scheduleEntries!) {
@@ -652,30 +692,21 @@ export function useActogramRenderer(
         if (options.editorDraw) {
             options.editorDraw(ctx, xScale, plotTop);
         }
-
-        // Store a lightweight repaint function for drag updates
-        renderRef.current = () => {
-            if (!options.editorDraw) return;
-            // Redraw only the editor layer by clearing and re-rendering everything
-            // (canvas requires full redraw — no layer isolation)
-            canvas.dispatchEvent(new Event("full-redraw"));
-        };
-
-        // Listen for drag events from the editor
-        const handleEditorDrag = () => {
-            // Full redraw is needed since canvas can't repaint a single layer.
-            // We re-run the effect by calling the function inline — but since
-            // useEffect can't re-trigger itself, we instead do a direct
-            // repaint of just the editor layer on top.
-            // Clear the area below sleep blocks (editor layer draws last)
-            if (options.editorDraw) {
-                // For drag previews, just redraw editor on top (handles overlap is OK for brief drag)
-                options.editorDraw(ctx, xScale, plotTop);
-            }
-        };
-        canvas.addEventListener("editor-drag", handleEditorDrag);
-        return () => canvas.removeEventListener("editor-drag", handleEditorDrag);
-    }, [rows, circadian, cfg, hoursPerRow, options.manualOverlayDays, options.overlayEditMode, options.editorDraw]);
+    }, [
+        rows,
+        circadian,
+        cfg,
+        hoursPerRow,
+        offsetMinutes,
+        tauMode,
+        baseHours,
+        nextDayOffset,
+        options.manualOverlayDays,
+        options.overlayEditMode,
+        options.editorDraw,
+        resizeKey,
+        dragRedrawKey,
+    ]);
 
     return { canvasRef, getTooltipInfo };
 }

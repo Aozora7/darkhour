@@ -106,28 +106,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return zonedDateStr(data.records[0]!.startTime.getTime(), referenceOffset(data.records));
     }, [data.records]);
 
-    // Keep filter end in sync with totalDays during progressive fetch
+    // Keep filter range in sync with totalDays during progressive fetch or dataset changes
     const prevTotalDaysRef = useRef(0);
-    if (totalDays !== prevTotalDaysRef.current) {
-        const wasFullRange =
-            prevTotalDaysRef.current === 0 || (filterStart === 0 && filterEnd >= prevTotalDaysRef.current);
+    useEffect(() => {
+        const prev = prevTotalDaysRef.current;
+        if (totalDays === prev) return;
         prevTotalDaysRef.current = totalDays;
-        if (wasFullRange) {
-            setFilterStart(0);
-            setFilterEnd(totalDays);
-        }
-    }
+        setFilterStart((prevStart) => {
+            setFilterEnd((prevEnd) => {
+                const wasFullRange = prev === 0 || (prevStart === 0 && prevEnd >= prev);
+                if (wasFullRange) return totalDays;
+                return Math.min(prevEnd, totalDays);
+            });
+            return prev === 0 || (prevStart === 0 && filterEnd >= prev)
+                ? 0
+                : Math.min(prevStart, Math.max(0, Math.min(filterEnd, totalDays) - 1));
+        });
+    }, [totalDays, filterEnd]);
 
     const filteredRecords = useMemo(() => {
         if (data.records.length === 0 || totalDays === 0) return data.records;
-        if (filterStart === 0 && filterEnd >= totalDays) return data.records;
+        const clampedEnd = Math.min(filterEnd, totalDays);
+        const clampedStart = Math.min(filterStart, Math.max(0, clampedEnd - 1));
+        if ((clampedStart === 0 && clampedEnd >= totalDays) || (filterStart === 0 && filterEnd === 0)) {
+            return data.records;
+        }
 
         // Day boundaries follow the actogram's own offset, not the viewer's, so the
         // slider's day indices line up with the rows it is filtering.
         const offset = referenceOffset(data.records);
         const baseMs = zonedDayStartMs(firstDateStr, offset);
-        const rangeStartMs = baseMs + filterStart * MS_PER_DAY;
-        const rangeEndMs = baseMs + filterEnd * MS_PER_DAY;
+        const rangeStartMs = baseMs + clampedStart * MS_PER_DAY;
+        const rangeEndMs = baseMs + clampedEnd * MS_PER_DAY;
 
         return data.records.filter((r) => r.endTime.getTime() > rangeStartMs && r.startTime.getTime() < rangeEndMs);
     }, [data.records, filterStart, filterEnd, totalDays, firstDateStr]);
@@ -166,9 +176,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [filteredRecords]);
 
     const maxRowHeight = useMemo(() => {
-        if (daySpan === 0) return 32;
-        return Math.min(32, Math.floor((MAX_CANVAS_HEIGHT - ACTOGRAM_MARGINS) / daySpan));
-    }, [daySpan]);
+        const rowCount = daySpan + effectiveForecastDays;
+        if (rowCount === 0) return 32;
+        const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+        const maxCssHeight = Math.floor(MAX_CANVAS_HEIGHT / dpr);
+        return Math.max(1, Math.min(32, Math.floor((maxCssHeight - ACTOGRAM_MARGINS) / rowCount)));
+    }, [daySpan, effectiveForecastDays]);
 
     const effectiveRowHeight = Math.min(rowHeight, maxRowHeight);
 
@@ -258,6 +271,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             filteredRecords,
             circadianAnalysis,
             circadianAlgorithmId,
+            dataSourceFamily,
+            setDataSourceFamily,
             forecastDays,
             forecastDisabled,
             totalDays,

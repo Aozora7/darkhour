@@ -150,7 +150,16 @@ export default function Actogram() {
             {tooltip && (
                 <div
                     className="pointer-events-none fixed z-50 rounded bg-gray-900 px-3 py-2 text-xs text-gray-200 shadow-lg"
-                    style={{ left: tooltip.x + 12, top: tooltip.y - 10 }}
+                    style={{
+                        left:
+                            typeof window !== "undefined" && tooltip.x + 220 > window.innerWidth
+                                ? Math.max(8, tooltip.x - 210)
+                                : tooltip.x + 12,
+                        top:
+                            typeof window !== "undefined" && tooltip.y + 150 > window.innerHeight
+                                ? Math.max(8, tooltip.y - 130)
+                                : Math.max(8, tooltip.y - 10),
+                    }}
                 >
                     {Object.entries(tooltip.info).map(([key, val]) => (
                         <div key={key}>
