@@ -66,10 +66,14 @@ export default function Periodogram() {
         const displayPoints = result.trimmedPoints;
         const minP = displayPoints[0]!.period;
         const maxP = displayPoints[displayPoints.length - 1]!.period;
-        const maxPow = Math.max(result.peakPower * 1.1, result.significanceThreshold * 1.5, 1);
+        const maxDisplayPower = displayPoints.reduce((m, pt) => Math.max(m, pt.power), 0);
+        const rawMaxPow = Math.max(maxDisplayPower, result.peakPower, result.significanceThreshold);
+        const maxPow = rawMaxPow > 0 ? rawMaxPow * 1.1 : 1;
 
         const xScale = scaleLinear().domain([minP, maxP]).range([plotLeft, plotRight]);
         const yScale = scaleLinear().domain([0, maxPow]).range([plotBottom, plotTop]);
+        const yTicks = yScale.ticks(5);
+        const formatYTick = yScale.tickFormat(5);
 
         // Grid lines — vertical at integer hours
         ctx.strokeStyle = COLORS.grid;
@@ -84,8 +88,8 @@ export default function Periodogram() {
         }
 
         // Grid lines — horizontal at power intervals
-        const powerStep = maxPow > 10 ? 5 : maxPow > 4 ? 2 : maxPow > 1.5 ? 0.5 : 0.2;
-        for (let p = powerStep; p < maxPow; p += powerStep) {
+        for (const p of yTicks) {
+            if (p <= 0 || p >= maxPow) continue;
             const y = yScale(p);
             ctx.beginPath();
             ctx.moveTo(plotLeft, y);
@@ -188,10 +192,10 @@ export default function Periodogram() {
 
         // Y axis labels
         ctx.textAlign = "right";
-        for (let p = 0; p <= maxPow; p += powerStep) {
+        for (const p of yTicks) {
             const y = yScale(p);
             if (y >= plotTop && y <= plotBottom) {
-                ctx.fillText(p.toFixed(1), plotLeft - 6, y + 4);
+                ctx.fillText(formatYTick(p), plotLeft - 6, y + 4);
             }
         }
         ctx.save();
