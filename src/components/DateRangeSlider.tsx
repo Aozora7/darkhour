@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useAppContext } from "../useAppContext";
 import { usePersistedState } from "../usePersistedState";
 import { addDaysToDateStr } from "../utils/zonedTime";
@@ -64,7 +64,7 @@ export default function DateRangeSlider() {
     );
 
     // Calculate year marks (day indices where each year starts)
-    const yearMarks = useCallback((): Array<{ dayIdx: number; year: number }> => {
+    const yearMarks = useMemo((): Array<{ dayIdx: number; year: number }> => {
         if (!firstDateStr || totalDays <= 1) return [];
 
         const marks: Array<{ dayIdx: number; year: number }> = [];
@@ -107,10 +107,8 @@ export default function DateRangeSlider() {
     }, [totalDays, handleFilterChange, setSavedPreset]);
 
     // Reapply saved preset when totalDays changes (e.g. on reload/data fetch)
-    const prevTotalDaysRef = useRef(totalDays);
     useEffect(() => {
         if (totalDays > 1 && savedPreset !== null) {
-            prevTotalDaysRef.current = totalDays;
             if (savedPreset === 0) {
                 setLocalStart(0);
                 setLocalEnd(totalDays);
@@ -188,6 +186,7 @@ export default function DateRangeSlider() {
                 {/* Start thumb */}
                 <input
                     type="range"
+                    aria-label="Start date"
                     min={0}
                     max={totalDays}
                     step={1}
@@ -195,6 +194,8 @@ export default function DateRangeSlider() {
                     onChange={handleStartChange}
                     onMouseUp={commitValues}
                     onTouchEnd={commitValues}
+                    onKeyUp={commitValues}
+                    onBlur={commitValues}
                     disabled={disabled}
                     className="range-thumb pointer-events-none absolute top-0 z-10 h-5 w-full appearance-none bg-transparent"
                     style={{ pointerEvents: "none" }}
@@ -203,6 +204,7 @@ export default function DateRangeSlider() {
                 {/* End thumb */}
                 <input
                     type="range"
+                    aria-label="End date"
                     min={0}
                     max={totalDays}
                     step={1}
@@ -210,6 +212,8 @@ export default function DateRangeSlider() {
                     onChange={handleEndChange}
                     onMouseUp={commitValues}
                     onTouchEnd={commitValues}
+                    onKeyUp={commitValues}
+                    onBlur={commitValues}
                     disabled={disabled}
                     className="range-thumb pointer-events-none absolute top-0 z-20 h-5 w-full appearance-none bg-transparent"
                     style={{ pointerEvents: "none" }}
@@ -218,7 +222,7 @@ export default function DateRangeSlider() {
 
             {/* Year marks – padded to match range input thumb offset */}
             <div className="relative mt-1 h-2" style={{ marginLeft: 8, marginRight: 8 }}>
-                {yearMarks().map((mark) => {
+                {yearMarks.map((mark) => {
                     const position = (mark.dayIdx / totalDays) * 100;
                     return (
                         <div key={mark.dayIdx} className="absolute" style={{ left: `${position}%` }}>

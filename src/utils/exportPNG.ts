@@ -119,22 +119,22 @@ export function exportActogramPNG(stats: ExportStats, options?: { includePeriodo
             lx += ctx.measureText(item.label).width + 36;
         }
     } else {
-        // Quality gradient
+        // Quality gradient (qualityColor maps 50%..100%)
+        const gradX = 48;
         const gradWidth = 120;
-        const grad = ctx.createLinearGradient(16, 0, 16 + gradWidth, 0);
+        const grad = ctx.createLinearGradient(gradX, 0, gradX + gradWidth, 0);
         grad.addColorStop(0, "#ef4444");
         grad.addColorStop(0.5, "#eab308");
         grad.addColorStop(1, "#22c55e");
-        ctx.fillStyle = grad;
-        ctx.fillRect(16, legendY - 5, gradWidth, 12);
         ctx.fillStyle = TEXT_COLOR;
-        ctx.fillText("0%", 16 + gradWidth + 8, legendY + 1);
+        ctx.fillText("50%", 16, legendY + 1);
+        ctx.fillStyle = grad;
+        ctx.fillRect(gradX, legendY - 5, gradWidth, 12);
+        ctx.fillStyle = TEXT_COLOR;
+        ctx.fillText("100%", gradX + gradWidth + 8, legendY + 1);
         ctx.fillStyle = MUTED_COLOR;
         ctx.font = "10px system-ui, sans-serif";
-        ctx.fillText("Quality", 16, legendY - 14);
-        ctx.font = "12px system-ui, sans-serif";
-        ctx.fillStyle = TEXT_COLOR;
-        ctx.fillText("100%", 16 + gradWidth + 30, legendY + 1);
+        ctx.fillText("Quality", gradX, legendY - 14);
     }
 
     // ── Download ────────────────────────────────────────

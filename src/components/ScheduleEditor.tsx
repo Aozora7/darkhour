@@ -2,6 +2,7 @@ import { useAppContext } from "../useAppContext";
 import type { ScheduleEntry } from "../AppContextDef";
 
 const DAY_LABELS = ["M", "T", "W", "T", "F", "S", "S"];
+const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export default function ScheduleEditor() {
     const { scheduleEntries, setScheduleEntries } = useAppContext();
@@ -51,6 +52,7 @@ export default function ScheduleEditor() {
                 <div key={entry.id} className="flex flex-wrap items-center gap-3 rounded bg-slate-800 px-3 py-2">
                     <input
                         type="time"
+                        aria-label="Start time"
                         value={entry.startTime}
                         onChange={(e) => updateEntry(entry.id, { startTime: e.target.value })}
                         className="rounded bg-gray-700 px-2 py-1 text-sm text-gray-200"
@@ -58,6 +60,7 @@ export default function ScheduleEditor() {
                     <span className="text-gray-400">–</span>
                     <input
                         type="time"
+                        aria-label="End time"
                         value={entry.endTime}
                         onChange={(e) => updateEntry(entry.id, { endTime: e.target.value })}
                         className="rounded bg-gray-700 px-2 py-1 text-sm text-gray-200"
@@ -68,6 +71,8 @@ export default function ScheduleEditor() {
                             <button
                                 key={i}
                                 onClick={() => toggleDay(entry.id, i)}
+                                aria-label={DAY_NAMES[i]}
+                                aria-pressed={!!entry.days[i]}
                                 className={`h-7 w-7 rounded text-xs font-medium ${
                                     entry.days[i]
                                         ? "bg-green-600 text-white"
@@ -83,6 +88,7 @@ export default function ScheduleEditor() {
                         onClick={() => deleteEntry(entry.id)}
                         className="ml-auto text-red-400 hover:text-red-300"
                         title="Delete entry"
+                        aria-label="Delete entry"
                     >
                         ✕
                     </button>

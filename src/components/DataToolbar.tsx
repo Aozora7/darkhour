@@ -26,6 +26,7 @@ export default function DataToolbar() {
         handleFetch,
         dataSourceFamily,
         setDataSourceFamily,
+        overlayEditMode,
         overlayControlPoints,
         setOverlayControlPoints,
         manualOverlayDays,
@@ -83,18 +84,30 @@ export default function DataToolbar() {
             const fileArray = Array.from(files).filter((f): f is File => f != null);
             const firstFile = fileArray[0];
 
-            if (firstFile) {
-                const text = await firstFile.text();
-                const json = JSON.parse(text);
-
-                if (json.controlPoints && Array.isArray(json.controlPoints)) {
-                    setOverlayControlPoints(json.controlPoints as OverlayControlPoint[]);
+            try {
+                if (firstFile) {
+                    try {
+                        const text = await firstFile.text();
+                        const json: unknown = JSON.parse(text);
+                        if (
+                            json !== null &&
+                            typeof json === "object" &&
+                            "controlPoints" in json &&
+                            Array.isArray((json as Record<string, unknown>).controlPoints)
+                        ) {
+                            setOverlayControlPoints(
+                                (json as Record<string, unknown>).controlPoints as OverlayControlPoint[]
+                            );
+                        }
+                    } catch {
+                        // Let data.importFromFiles surface parse errors consistently.
+                    }
                 }
+
+                await data.importFromFiles(fileArray);
+            } finally {
+                if (fileInputRef.current) fileInputRef.current.value = "";
             }
-
-            await data.importFromFiles(fileArray);
-
-            if (fileInputRef.current) fileInputRef.current.value = "";
         },
         [data.importFromFiles, setOverlayControlPoints]
     );
@@ -287,29 +300,32 @@ export default function DataToolbar() {
                 </button>
             )}
 
-            {filteredRecords.length > 0 && overlayControlPoints.length > 0 && (
-                <button
-                    onClick={() => {
-                        const exportData = {
-                            sleep: filteredRecords,
-                            overlay: manualOverlayDays,
-                            controlPoints: overlayControlPoints,
-                        };
-                        const json = JSON.stringify(exportData, null, 2);
-                        const blob = new Blob([json], { type: "application/json" });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = `sleep-overlay-${new Date().toISOString().slice(0, 10)}.json`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded bg-cyan-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-cyan-700"
-                >
-                    <Construction size={14} strokeWidth={3} />
-                    Export overlay
-                </button>
-            )}
+            {import.meta.env.DEV &&
+                overlayEditMode &&
+                filteredRecords.length > 0 &&
+                overlayControlPoints.length > 0 && (
+                    <button
+                        onClick={() => {
+                            const exportData = {
+                                sleep: filteredRecords,
+                                overlay: manualOverlayDays,
+                                controlPoints: overlayControlPoints,
+                            };
+                            const json = JSON.stringify(exportData, null, 2);
+                            const blob = new Blob([json], { type: "application/json" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `sleep-overlay-${new Date().toISOString().slice(0, 10)}.json`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded bg-cyan-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-cyan-700"
+                    >
+                        <Construction size={14} strokeWidth={3} />
+                        Export overlay
+                    </button>
+                )}
 
             {data.fetchProgress && <span className="text-xs text-gray-500">{data.fetchProgress}</span>}
         </div>

@@ -42,6 +42,7 @@ function SegmentedControl<T extends string | number>({
                     key={String(opt.key)}
                     onClick={() => onChange(opt.key)}
                     disabled={disabled}
+                    aria-pressed={value === opt.key}
                     className={`px-2.5 py-0.5 text-xs font-medium transition-colors ${
                         value === opt.key ? "bg-indigo-600 text-white" : "bg-slate-700 text-gray-300 hover:bg-slate-600"
                     }${i > 0 ? " border-l border-slate-600" : ""}${disabled ? " cursor-not-allowed" : ""}`}
@@ -60,6 +61,7 @@ function RowWidthControl() {
     const globalTau = parseFloat(circadianAnalysis.globalTau.toFixed(2));
     const hasTau = globalTau !== 24;
     const [forceCustom, setForceCustom] = useState(false);
+    const [draftTau, setDraftTau] = useState<string | null>(null);
 
     const mode: TauMode = useMemo(() => {
         if (forceCustom) return "custom";
@@ -75,6 +77,7 @@ function RowWidthControl() {
     ];
 
     const handleSegment = (key: TauMode) => {
+        setDraftTau(null);
         if (key === "24h") {
             setTauHours(24);
             setForceCustom(false);
@@ -82,6 +85,15 @@ function RowWidthControl() {
             setTauHours(globalTau);
             setForceCustom(false);
         } else setForceCustom(true);
+    };
+
+    const commitDraft = () => {
+        if (draftTau === null) return;
+        const v = parseFloat(draftTau);
+        if (!Number.isNaN(v) && v >= 23 && v <= 26) {
+            setTauHours(v);
+        }
+        setDraftTau(null);
     };
 
     return (
@@ -94,10 +106,17 @@ function RowWidthControl() {
                     min={23}
                     max={26}
                     step={0.01}
-                    value={tauHours}
+                    aria-label="Custom row width in hours"
+                    value={draftTau ?? String(tauHours)}
                     onChange={(e) => {
-                        const v = parseFloat(e.target.value);
-                        if (!isNaN(v) && v >= 23 && v <= 26) setTauHours(v);
+                        const raw = e.target.value;
+                        setDraftTau(raw);
+                        const v = parseFloat(raw);
+                        if (!Number.isNaN(v) && v >= 23 && v <= 26) setTauHours(v);
+                    }}
+                    onBlur={commitDraft}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") commitDraft();
                     }}
                     className="w-20 rounded bg-slate-700 px-2 py-0.5 text-sm font-mono text-gray-300"
                 />
@@ -240,7 +259,7 @@ export default function VisualizationControls() {
                             Row height
                             <input
                                 type="range"
-                                min={2}
+                                min={Math.min(2, maxRowHeight)}
                                 max={maxRowHeight}
                                 value={effectiveRowHeight}
                                 onChange={(e) => setRowHeight(Number(e.target.value))}
@@ -294,12 +313,14 @@ export default function VisualizationControls() {
                     onClick={() => setCollapsed((c) => !c)}
                     className={`flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 transition-colors ${collapsed ? "w-full justify-center" : "ml-auto"}`}
                     title={collapsed ? "Show controls" : "Hide controls"}
+                    aria-expanded={!collapsed}
                 >
                     {collapsed ? "Expand" : "Hide"}
                     <svg
                         xmlns="http://www.w3.org/2000/svg"
                         viewBox="0 0 20 20"
                         fill="currentColor"
+                        aria-hidden="true"
                         className={`h-4 w-4 transition-transform ${collapsed ? "" : "rotate-180"}`}
                     >
                         <path

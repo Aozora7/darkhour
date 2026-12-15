@@ -1,8 +1,8 @@
 import { useAppContext } from "../useAppContext";
 
 export default function Legend() {
-    const { colorMode, filteredRecords } = useAppContext();
-    const hasStages = filteredRecords.some((r) => r.stageData);
+    const { colorMode, filteredRecords, showCircadian } = useAppContext();
+    const hasStages = filteredRecords.some((r) => r.stageData && r.stageData.length > 0);
 
     return (
         <div className="mx-auto mt-4 flex max-w-5xl flex-wrap gap-6 text-xs text-gray-400">
@@ -44,25 +44,17 @@ export default function Legend() {
                     </div>
                 </>
             ) : (
-                <>
-                    <div className="flex items-center gap-1.5">
-                        <span className="inline-block h-3 w-3 rounded-sm bg-blue-500" />
-                        Asleep
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                        <span className="inline-block h-3 w-3 rounded-sm bg-yellow-500" />
-                        Restless
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                        <span className="inline-block h-3 w-3 rounded-sm bg-red-500" />
-                        Awake
-                    </div>
-                </>
+                <div className="flex items-center gap-1.5">
+                    <span className="inline-block h-3 w-3 rounded-sm" style={{ background: "#60a5fa" }} />
+                    Asleep
+                </div>
             )}
-            <div className="flex items-center gap-1.5">
-                <span className="inline-block h-3 w-3 rounded-sm bg-purple-500/25" />
-                Estimated circadian night
-            </div>
+            {showCircadian && (
+                <div className="flex items-center gap-1.5">
+                    <span className="inline-block h-3 w-3 rounded-sm bg-purple-500/25" />
+                    Estimated circadian night
+                </div>
+            )}
         </div>
     );
 }
