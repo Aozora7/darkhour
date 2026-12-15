@@ -129,7 +129,7 @@ function parseAnyRecord(raw: Record<string, unknown>): SleepRecord {
  * Pure function — no browser APIs required.
  */
 export function parseSleepData(data: unknown): SleepRecord[] {
-    let allRecords: SleepRecord[] = [];
+    let allRecords: SleepRecord[];
 
     if (Array.isArray(data)) {
         if (data.length === 0) return [];
