@@ -1,46 +1,45 @@
-import type { SmoothedState, CSFAnchor } from "./types";
+import type { SmoothedState, CSFAnchor, CSFSmoothingConfig } from "./types";
+import { DEFAULT_CONFIG, TAU_MIN, TAU_MAX, createSmoothingConfig } from "./types";
+import { normalizeAngle, resolveAmbiguity } from "./filter";
 
-const EDGE_WINDOW = 10;
-const ANCHOR_HALF_WINDOW = 15;
-const ANCHOR_SIGMA = 7;
+const MIN_EDGE_ANCHORS = 3;
 
-type EdgeType = "start" | "end";
+interface UnwrappedHour {
+    dayNumber: number;
+    clockHour: number;
+    weight: number;
+}
 
 interface RegressionResult {
     slope: number;
     intercept: number;
-    unwrappedHours: { dayNumber: number; clockHour: number; weight: number }[];
+    unwrappedHours: UnwrappedHour[];
 }
 
-function buildUnwrappedHours(anchors: CSFAnchor[], dayStart: number, dayEnd: number): RegressionResult | null {
+function buildUnwrappedHours(
+    anchors: CSFAnchor[],
+    dayStart: number,
+    dayEnd: number,
+    referencePhase: (dayNumber: number) => number | undefined
+): RegressionResult | null {
     const selected = anchors.filter((a) => a.dayNumber >= dayStart && a.dayNumber <= dayEnd);
-    if (selected.length < 3) return null;
+    if (selected.length < MIN_EDGE_ANCHORS) return null;
 
-    const pivotIdx = selected.reduce((bestIdx, a, i, arr) => (a.weight > arr[bestIdx]!.weight ? i : bestIdx), 0);
-    const pivot = selected[pivotIdx]!;
-
-    const unwrappedHours: { dayNumber: number; clockHour: number; weight: number }[] = [];
-
-    const pivotClockHour = ((pivot.midpointHour % 24) + 24) % 24;
-    unwrappedHours.push({ dayNumber: pivot.dayNumber, clockHour: pivotClockHour, weight: pivot.weight });
-
-    let prevHour = pivotClockHour;
-    for (let i = pivotIdx - 1; i >= 0; i--) {
-        let h = ((selected[i]!.midpointHour % 24) + 24) % 24;
-        while (h - prevHour > 12) h -= 24;
-        while (prevHour - h > 12) h += 24;
-        unwrappedHours.unshift({ dayNumber: selected[i]!.dayNumber, clockHour: h, weight: selected[i]!.weight });
-        prevHour = h;
+    // Resolve each circular observation against the continuous filtered state.
+    // Chaining each anchor to the preceding raw anchor can select the wrong
+    // 24-hour branch after an irregular or biphasic observation, then make the
+    // edge regression overwrite a continuous state with a discontinuity.
+    const unwrappedHours: UnwrappedHour[] = [];
+    for (const anchor of selected) {
+        const phase = referencePhase(anchor.dayNumber);
+        if (phase === undefined) continue;
+        unwrappedHours.push({
+            dayNumber: anchor.dayNumber,
+            clockHour: resolveAmbiguity(anchor.midpointHour, phase),
+            weight: anchor.weight,
+        });
     }
-
-    prevHour = pivotClockHour;
-    for (let i = pivotIdx + 1; i < selected.length; i++) {
-        let h = ((selected[i]!.midpointHour % 24) + 24) % 24;
-        while (h - prevHour > 12) h -= 24;
-        while (prevHour - h > 12) h += 24;
-        unwrappedHours.push({ dayNumber: selected[i]!.dayNumber, clockHour: h, weight: selected[i]!.weight });
-        prevHour = h;
-    }
+    if (unwrappedHours.length < MIN_EDGE_ANCHORS) return null;
 
     let sumW = 0,
         sumWx = 0,
@@ -63,32 +62,32 @@ function buildUnwrappedHours(anchors: CSFAnchor[], dayStart: number, dayEnd: num
     return { slope, intercept, unwrappedHours };
 }
 
-function correctSingleEdge(
+function correctEndEdge(
     states: SmoothedState[],
     anchors: CSFAnchor[],
     segFirstDay: number,
-    edge: EdgeType,
-    edgeLocalDay: number,
-    totalDays: number
+    lastDataLocalDay: number,
+    totalDays: number,
+    smoothing: CSFSmoothingConfig
 ): void {
-    const fitRadius = 30;
+    const lastDataDay = segFirstDay + lastDataLocalDay;
+    const eligibleAnchors = anchors.filter((a) => a.dayNumber <= lastDataDay);
+    if (eligibleAnchors.length < MIN_EDGE_ANCHORS) return;
 
-    let dayStart: number, dayEnd: number;
-    if (edge === "end") {
-        dayStart = segFirstDay + edgeLocalDay - fitRadius;
-        dayEnd = segFirstDay + edgeLocalDay;
-    } else {
-        dayStart = segFirstDay;
-        dayEnd = segFirstDay + fitRadius;
-    }
-
-    const reg = buildUnwrappedHours(anchors, dayStart, dayEnd);
+    const preferredStartDay = lastDataDay - smoothing.edgeRegressionLookbackDays;
+    const minimumAnchorStartDay = eligibleAnchors[eligibleAnchors.length - MIN_EDGE_ANCHORS]!.dayNumber;
+    const reg = buildUnwrappedHours(
+        anchors,
+        Math.min(preferredStartDay, minimumAnchorStartDay),
+        lastDataDay,
+        (dayNumber) => states[dayNumber - segFirstDay]?.smoothedPhase
+    );
     if (!reg) return;
 
     const { slope, intercept, unwrappedHours } = reg;
-
-    const edgeEnd = edge === "end" ? Math.min(edgeLocalDay, totalDays) : EDGE_WINDOW - 1;
-    const edgeStart = edge === "end" ? Math.max(0, edgeLocalDay - EDGE_WINDOW) : 0;
+    const edgeStart = Math.max(0, lastDataLocalDay - smoothing.edgeBlendDays);
+    const edgeEnd = Math.min(lastDataLocalDay, totalDays);
+    const regressionTau = Math.max(TAU_MIN, Math.min(TAU_MAX, 24 + slope));
 
     for (let localD = edgeStart; localD <= edgeEnd; localD++) {
         const state = states[localD];
@@ -100,68 +99,64 @@ function correctSingleEdge(
         let wSum = 0;
         for (const a of unwrappedHours) {
             const dist = Math.abs(a.dayNumber - globalD);
-            if (dist > ANCHOR_HALF_WINDOW) continue;
-            const gw = Math.exp(-0.5 * (dist / ANCHOR_SIGMA) ** 2);
+            if (dist > smoothing.edgeAnchorRadiusDays) continue;
+            const scaledDistance = dist / smoothing.edgeAnchorSigmaDays;
+            const gw = Math.exp(-0.5 * scaledDistance * scaledDistance);
             const w = gw * a.weight;
             const trendAtAnchor = slope * a.dayNumber + intercept;
             wResSum += w * (a.clockHour - trendAtAnchor);
             wSum += w;
         }
 
-        if (wSum < 0.5) continue;
-
-        const targetClockHour = slope * globalD + intercept + wResSum / wSum;
-        const currentClockHour = ((state.smoothedPhase % 24) + 24) % 24;
-        let correction = targetClockHour - currentClockHour;
-        while (correction > 12) correction -= 24;
-        while (correction < -12) correction += 24;
-
-        let t: number;
-        if (edge === "end") {
-            t = EDGE_WINDOW > 0 ? (localD - edgeStart) / EDGE_WINDOW : 1;
-        } else {
-            t = EDGE_WINDOW > 0 ? 1 - localD / EDGE_WINDOW : 1;
+        let phaseCorrection = 0;
+        if (wSum >= 0.5) {
+            const targetClockHour = slope * globalD + intercept + wResSum / wSum;
+            const currentClockHour = normalizeAngle(state.smoothedPhase);
+            let correction = targetClockHour - currentClockHour;
+            while (correction > 12) correction -= 24;
+            while (correction < -12) correction += 24;
+            phaseCorrection = correction;
         }
+
+        const t = (localD - edgeStart) / smoothing.edgeBlendDays;
         const blendWeight = t * t;
 
-        state.smoothedPhase += blendWeight * correction;
+        state.smoothedPhase += blendWeight * phaseCorrection;
+        state.smoothedTau += blendWeight * (regressionTau - state.smoothedTau);
     }
 
-    if (edge === "end" && edgeLocalDay < totalDays) {
-        const lastDataState = states[edgeLocalDay];
+    if (lastDataLocalDay < totalDays) {
+        const lastDataState = states[lastDataLocalDay];
         if (!lastDataState) return;
 
-        const lastDataClockHour = ((lastDataState.smoothedPhase % 24) + 24) % 24;
+        const lastDataClockHour = normalizeAngle(lastDataState.smoothedPhase);
 
-        for (let localD = edgeLocalDay + 1; localD <= totalDays; localD++) {
+        for (let localD = lastDataLocalDay + 1; localD <= totalDays; localD++) {
             const state = states[localD];
             if (!state) continue;
 
-            const dist = localD - edgeLocalDay;
+            const dist = localD - lastDataLocalDay;
             const forecastClockHour = lastDataClockHour + slope * dist;
 
-            const currentClockHour = ((state.smoothedPhase % 24) + 24) % 24;
+            const currentClockHour = normalizeAngle(state.smoothedPhase);
             let correction = forecastClockHour - currentClockHour;
             while (correction > 12) correction -= 24;
             while (correction < -12) correction += 24;
 
             state.smoothedPhase += correction;
-            state.smoothedTau = 24 + slope;
+            state.smoothedTau = regressionTau;
         }
     }
 }
 
-function correctStartEdgeFromInterior(states: SmoothedState[]): void {
-    // Use well-converged states from day 15-25 to estimate the phase trend,
-    // then extrapolate backward to correct the start edge.
-    const REF_START = 15;
-    const REF_END = 25;
+function correctStartEdgeFromInterior(states: SmoothedState[], smoothing: CSFSmoothingConfig): void {
+    const refStart = smoothing.startReferenceFirstDay;
+    const refEnd = smoothing.startReferenceLastDay;
 
-    if (states.length <= REF_END) return;
+    if (states.length <= refEnd) return;
 
-    // Collect reference states with valid phase
     const refPoints: { localD: number; phase: number }[] = [];
-    for (let localD = REF_START; localD <= REF_END && localD < states.length; localD++) {
+    for (let localD = refStart; localD <= refEnd && localD < states.length; localD++) {
         const s = states[localD];
         if (s) {
             refPoints.push({ localD, phase: s.smoothedPhase });
@@ -170,7 +165,6 @@ function correctStartEdgeFromInterior(states: SmoothedState[]): void {
 
     if (refPoints.length < 5) return;
 
-    // Linear regression on phase vs localD
     let n = 0,
         sumX = 0,
         sumY = 0,
@@ -190,21 +184,14 @@ function correctStartEdgeFromInterior(states: SmoothedState[]): void {
     const slope = (n * sumXY - sumX * sumY) / denom;
     const intercept = (sumY - slope * sumX) / n;
 
-    // Extrapolate back to day 0 and apply correction
-    for (let localD = 0; localD < EDGE_WINDOW && localD < states.length; localD++) {
+    for (let localD = 0; localD < smoothing.edgeBlendDays && localD < states.length; localD++) {
         const state = states[localD];
         if (!state) continue;
 
         const targetPhase = slope * localD + intercept;
-        let correction = targetPhase - state.smoothedPhase;
-        // Don't make huge corrections - limit to 6h
-        correction = Math.max(-6, Math.min(6, correction));
-
-        // Quadratic blend: full correction at day 0, no correction at day EDGE_WINDOW
-        const t = EDGE_WINDOW > 0 ? 1 - localD / EDGE_WINDOW : 1;
-        const blendWeight = t * t;
-
-        state.smoothedPhase += blendWeight * correction;
+        const correction = Math.max(-6, Math.min(6, targetPhase - state.smoothedPhase));
+        const t = 1 - localD / smoothing.edgeBlendDays;
+        state.smoothedPhase += t * t * correction;
     }
 }
 
@@ -213,25 +200,19 @@ export function correctEdges(
     anchors: CSFAnchor[],
     segFirstDay: number,
     lastDataLocalDay: number,
-    totalDays: number
+    totalDays: number,
+    smoothing: CSFSmoothingConfig = createSmoothingConfig(DEFAULT_CONFIG.smoothingDays)
 ): void {
-    if (anchors.length < 3) return;
-    if (lastDataLocalDay < EDGE_WINDOW) return;
+    if (anchors.length < MIN_EDGE_ANCHORS) return;
+    if (lastDataLocalDay < smoothing.edgeBlendDays) return;
 
-    // Correct start edge using interior states (more reliable than early anchors)
-    correctStartEdgeFromInterior(states);
-
-    // Correct end edge using anchor-based regression
-    correctSingleEdge(states, anchors, segFirstDay, "end", lastDataLocalDay, totalDays);
+    correctStartEdgeFromInterior(states, smoothing);
+    correctEndEdge(states, anchors, segFirstDay, lastDataLocalDay, totalDays, smoothing);
 }
 
-/** @deprecated Use correctEdges instead */
-export const correctEdge = correctEdges;
-
-export function smoothOutputPhase(
+export function smoothOutputStates(
     states: SmoothedState[],
-    sigmaDays: number = 2,
-    halfWindow: number = 3
+    smoothing: CSFSmoothingConfig = createSmoothingConfig(DEFAULT_CONFIG.smoothingDays)
 ): SmoothedState[] {
     if (states.length < 3) return states;
 
@@ -242,9 +223,12 @@ export function smoothOutputPhase(
         let tauSum = 0;
         let weightSum = 0;
 
-        for (let j = Math.max(0, i - halfWindow); j <= Math.min(states.length - 1, i + halfWindow); j++) {
+        const start = Math.max(0, i - smoothing.outputRadiusDays);
+        const end = Math.min(states.length - 1, i + smoothing.outputRadiusDays);
+        for (let j = start; j <= end; j++) {
             const dist = Math.abs(j - i);
-            const weight = Math.exp(-0.5 * (dist / sigmaDays) ** 2);
+            const scaledDistance = dist / smoothing.smoothingDays;
+            const weight = Math.exp(-0.5 * scaledDistance * scaledDistance);
             phaseSum += weight * states[j]!.smoothedPhase;
             tauSum += weight * states[j]!.smoothedTau;
             weightSum += weight;

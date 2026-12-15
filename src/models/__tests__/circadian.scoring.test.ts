@@ -408,7 +408,7 @@ for (const algo of algorithms) {
 
     describe(`${algo.name} (${algo.id}) — correctness: confidence calibration`, () => {
         it("high-confidence days have lower phase error than low-confidence days", () => {
-            const opts: SyntheticOptions = { tau: 24.5, days: 200, noise: 1.5, gapFraction: 0.3, seed: 1000 };
+            const opts: SyntheticOptions = { tau: 24.5, days: 200, noise: 1.5, gapFraction: 0.7, seed: 1000 };
             const records = generateSyntheticRecords(opts);
             const analysis = analyze(records);
 

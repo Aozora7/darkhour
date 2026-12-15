@@ -104,6 +104,29 @@ for (const algo of algorithms) {
             // First forecast day should have higher confidence than last
             expect(forecasts[0]!.confidenceScore).toBeGreaterThan(forecasts[forecasts.length - 1]!.confidenceScore);
         });
+
+        it("forecasts only from the latest segment after a large gap", () => {
+            const first = generateSyntheticRecords({ tau: 24.0, days: 30, noise: 0.0, seed: 10 });
+            const gapShiftMs = 50 * 86_400_000;
+            const second = generateSyntheticRecords({ tau: 25.0, days: 30, noise: 0.0, seed: 11 }).map((r) => {
+                const startTime = new Date(r.startTime.getTime() + gapShiftMs);
+                const endTime = new Date(r.endTime.getTime() + gapShiftMs);
+                const dateOfSleep = new Date(new Date(r.dateOfSleep + "T00:00:00Z").getTime() + gapShiftMs)
+                    .toISOString()
+                    .slice(0, 10);
+                return { ...r, logId: r.logId + 10_000, dateOfSleep, startTime, endTime };
+            });
+
+            const result = analyze([...first, ...second], 30);
+            const forecastDates = result.days.filter((d) => d.isForecast).map((d) => d.date);
+            const secondSegmentDates = new Set(second.map((r) => r.dateOfSleep));
+            const lastSecondDate = second[second.length - 1]!.dateOfSleep;
+
+            expect(forecastDates).toHaveLength(30);
+            expect(forecastDates.every((d) => !secondSegmentDates.has(d))).toBe(true);
+            expect(new Set(forecastDates).size).toBe(30);
+            expect(forecastDates[0]! > lastSecondDate).toBe(true);
+        });
     });
 
     // ── Locality of tau estimation ──────────────────────────────────

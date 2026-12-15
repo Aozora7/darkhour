@@ -8,7 +8,9 @@ import { analyzeCircadian as analyzeCSF, ALGORITHM_ID as CSF_ALGORITHM_ID } from
 
 export type { CircadianDay, CircadianAnalysis } from "./types";
 
-export type { CSFAnalysis, CSFConfig } from "./csf/types";
+export type { CSFAnalysis, CSFConfig, CSFSmoothingConfig } from "./csf/types";
+export type { DurationObservation, DurationSmoothingConfig } from "./durationSmoothing";
+export { smoothDurations, DEFAULT_DURATION_SMOOTHING_SIGMA_DAYS } from "./durationSmoothing";
 export type { CircadianAlgorithm } from "./registry";
 export { registerAlgorithm, getAlgorithm, listAlgorithms } from "./registry";
 export { splitIntoSegments } from "./segments";

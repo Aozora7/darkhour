@@ -1,10 +1,11 @@
 import type { SleepRecord } from "../../../api/types";
 import type { CircadianDay } from "../types";
 import type { CSFConfig, SegmentResult } from "./types";
-import { DEFAULT_CONFIG, TAU_MIN, TAU_MAX } from "./types";
+import { DEFAULT_CONFIG, TAU_MIN, TAU_MAX, createSmoothingConfig } from "./types";
+import { smoothDurations } from "../durationSmoothing";
 import { prepareAnchors } from "./anchors";
 import { forwardPass, rtsSmoother, normalizeAngle, circularDiff } from "./filter";
-import { smoothOutputPhase, correctEdges } from "./smoothing";
+import { smoothOutputStates, correctEdges } from "./smoothing";
 import {
     MS_PER_DAY,
     browserOffsetMinutes,
@@ -43,32 +44,21 @@ export function analyzeSegment(
     const segLastDay = Math.max(lastAnchor.dayNumber, lastRecordDay) + extraDays;
     const totalDays = segLastDay - segFirstDay;
 
+    const smoothing = createSmoothingConfig(config.smoothingDays);
     const forwardStates = forwardPass(anchors, segFirstDay, segLastDay, config);
     const smoothedStates = rtsSmoother(forwardStates, config);
-    const outputStates = smoothOutputPhase(smoothedStates, 5, 8);
+    const outputStates = smoothOutputStates(smoothedStates, smoothing);
     const lastDataLocalDay = Math.max(lastAnchor.dayNumber, lastRecordDay) - segFirstDay;
-    correctEdges(outputStates, anchors, segFirstDay, lastDataLocalDay, totalDays);
+    correctEdges(outputStates, anchors, segFirstDay, lastDataLocalDay, totalDays, smoothing);
 
     const anchorByDay = new Map(anchors.map((a) => [a.dayNumber, a] as const));
 
-    const smoothedDurations: number[] = [];
-    const DURATION_SIGMA = 3;
-    const DURATION_HALF_WINDOW = 5;
-    for (let i = 0; i <= totalDays; i++) {
-        let durSum = 0;
-        let weightSum = 0;
-        for (let j = Math.max(0, i - DURATION_HALF_WINDOW); j <= Math.min(totalDays, i + DURATION_HALF_WINDOW); j++) {
-            const state = outputStates[j];
-            const anchor = state ? anchorByDay.get(segFirstDay + j) : null;
-            if (anchor) {
-                const dist = Math.abs(j - i);
-                const weight = Math.exp(-0.5 * (dist / DURATION_SIGMA) ** 2);
-                durSum += weight * anchor.record.durationHours;
-                weightSum += weight;
-            }
-        }
-        smoothedDurations.push(weightSum > 0 ? durSum / weightSum : 8);
-    }
+    const smoothedDurations = smoothDurations(
+        anchors.map((a) => ({ dayNumber: a.dayNumber, durationHours: a.record.durationHours })),
+        segFirstDay,
+        segLastDay,
+        config.durationSmoothing
+    );
 
     const days: CircadianDay[] = [];
     const residuals: number[] = [];

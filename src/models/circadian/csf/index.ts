@@ -3,10 +3,10 @@
  *
  * Module structure:
  *   index.ts         - Algorithm entry point: analyzeCircadian(), _internals barrel
- *   types.ts         - Types: CSFAnalysis, CSFState, CSFConfig, constants
+ *   types.ts         - Types: CSFAnalysis, CSFState, CSFConfig, CSFSmoothingConfig, constants
  *   filter.ts        - Von Mises filter: predict(), update(), forwardPass(), rtsSmoother()
  *   anchors.ts       - Anchor preparation with continuous weight
- *   smoothing.ts     - Output phase smoothing, edge correction
+ *   smoothing.ts     - Output state smoothing, continuous-phase edge correction
  *   analyzeSegment.ts - Per-segment pipeline: anchors → filter → smoother → output
  *   mergeSegments.ts - Merge CSF segments into single result
  */
@@ -38,7 +38,10 @@ export function analyzeCircadian(
     const segments = splitIntoSegments(sorted);
 
     const results = segments
-        .map((seg) => analyzeSegment(seg, extraDays, globalFirstDateMs, config, globalOffset))
+        .map((seg, index) => {
+            const segmentExtraDays = index === segments.length - 1 ? extraDays : 0;
+            return analyzeSegment(seg, segmentExtraDays, globalFirstDateMs, config, globalOffset);
+        })
         .filter((r): r is NonNullable<typeof r> => r !== null);
 
     return mergeSegmentResults(results, globalFirstDateMs, globalOffset);
