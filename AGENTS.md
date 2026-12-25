@@ -47,7 +47,8 @@ ESLint (`eslint.config.js`) and Prettier (`.prettierrc`) are configured. Run `np
 | `src/models/circadian/types.ts`                  | Base types: `CircadianAnalysis`, `CircadianDay`, `GAP_THRESHOLD_DAYS`                 |
 | `src/models/circadian/registry.ts`               | Algorithm registry: `registerAlgorithm()`, `getAlgorithm()`, `listAlgorithms()`       |
 | `src/models/circadian/durationSmoothing.ts`      | Shared Gaussian night-duration smoothing with segment-mean fallback                   |
-| `src/models/circadian/csf/index.ts`              | Circular state-space filter algorithm — see module header for file structure          |
+| `src/models/circadian/circular/index.ts`         | Default 2D circular-phase / switching-drift HMM estimator (`circular-ssm-v1`)         |
+| `src/models/circadian/csf/index.ts`              | Circular state-space filter algorithm (`csf-v1`) — see module header for structure    |
 | `src/models/periodogram.ts`                      | Phase coherence periodogram (windowed weighted Rayleigh test)                         |
 | `src/models/actogramData.ts`                     | Row building (`buildActogramRows` for calendar, `buildTauRows` for custom period)     |
 | `src/models/overlayPath.ts`                      | Manual overlay types (`OverlayControlPoint`, `OverlayDay`) + `interpolateOverlay()`   |

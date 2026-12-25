@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback, useEffect, useRef, type ReactNode } fro
 import { usePersistedState } from "./usePersistedState";
 import { useAuth } from "./auth/useAuth";
 import { useGoogleHealthData } from "./data/useGoogleHealthData";
-import { analyzeWithAlgorithm, DEFAULT_ALGORITHM_ID } from "./models/circadian";
+import { analyzeWithAlgorithm, DEFAULT_ALGORITHM_ID, getAlgorithm } from "./models/circadian";
 import { interpolateOverlay } from "./models/overlayPath";
 import type { OverlayControlPoint } from "./models/overlayPath";
 import { AppContext } from "./AppContextDef";
@@ -149,10 +149,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
 
     const [forecastDays, setForecastDays] = usePersistedState<number>("viz.forecastDays", 0);
-    const [circadianAlgorithmId, setCircadianAlgorithmId] = usePersistedState<string>(
+    const [storedAlgorithmId, setCircadianAlgorithmId] = usePersistedState<string>(
         "viz.circadianModel",
         DEFAULT_ALGORITHM_ID
     );
+    const circadianAlgorithmId = getAlgorithm(storedAlgorithmId) ? storedAlgorithmId : DEFAULT_ALGORITHM_ID;
 
     const forecastDisabled = filterEnd < totalDays || !showCircadian;
     const effectiveForecastDays = forecastDisabled ? 0 : forecastDays;

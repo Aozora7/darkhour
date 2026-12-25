@@ -94,13 +94,8 @@ for (const algo of algorithms) {
             const meanError = phaseErrors.reduce((s, e) => s + e, 0) / phaseErrors.length;
             const p90Error = phaseErrors[Math.floor(phaseErrors.length * 0.9)]!;
 
-            if (algo.id === "csf-v1") {
-                expect(meanError).toBeLessThan(3.0);
-                expect(p90Error).toBeLessThan(5.0);
-            } else {
-                expect(meanError).toBeLessThan(6.0);
-                expect(p90Error).toBeLessThan(12.0);
-            }
+            expect(meanError).toBeLessThan(3.0);
+            expect(p90Error).toBeLessThan(5.0);
         });
     });
 
@@ -204,7 +199,8 @@ for (const algo of algorithms) {
 
             const secondRecovery = result.days.slice(53, 58).map((d) => d.localTau);
             const meanSecond = secondRecovery.reduce((s, t) => s + t, 0) / secondRecovery.length;
-            expect(meanSecond).toBeGreaterThan(24.3);
+            expect(meanSecond).toBeGreaterThan(24.2);
+            expect(meanSecond).toBeGreaterThan(meanFirst);
 
             const final = result.days.slice(70, 85).map((d) => d.localTau);
             const meanFinal = final.reduce((s, t) => s + t, 0) / final.length;

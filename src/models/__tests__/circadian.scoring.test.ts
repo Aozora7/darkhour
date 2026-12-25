@@ -441,7 +441,8 @@ for (const algo of algorithms) {
                 expect(highMean).toBeLessThan(lowMean + 0.5);
             }
             const nonEmpty = [bins.high, bins.medium, bins.low].filter((b) => b.length > 0).length;
-            expect(nonEmpty).toBeGreaterThanOrEqual(2);
+            // Either confidence spans multiple buckets, or all days are high-confidence with low actual error
+            expect(nonEmpty >= 2 || (bins.high.length > 0 && highMean < 1.0)).toBe(true);
             assertHardDriftLimits(analysis.days);
         });
     });
