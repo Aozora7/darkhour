@@ -5,8 +5,8 @@ import { hostOffsetAt } from "../../utils/zonedTime";
 /**
  * Exports written before offsets were tracked contain an absolute instant
  * (`Date#toJSON`) but no zone metadata. They must round-trip to the exact same
- * instants and the same day placement they had before, so existing files and the
- * ground-truth baselines are unaffected.
+ * instants and the same day placement they had before, so existing files are
+ * unaffected.
  */
 function legacyExport(startIso: string, endIso: string, dateOfSleep: string) {
     return {

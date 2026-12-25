@@ -10,10 +10,6 @@ npm run build     # ESLint, Prettier, TypeScript check (tsc -b) + Vite productio
 npm run preview   # Preview production build locally
 npm run test        # Run all tests once (vitest run)
 npm run test:watch  # Watch mode for TDD (vitest)
-GT_MODE=verbose npm run test -- circadian.groundtruth  # Full diagnostic output for ground truth tests
-GT_MODE=json npm run test -- circadian.groundtruth    # JSON output for programmatic use
-GT_MODE=compare npm run test -- circadian.groundtruth # Compare current vs recorded baselines
-UPDATE_BASELINE=1 npm run test -- circadian.groundtruth # Save current results as baselines
 ```
 
 ESLint (`eslint.config.js`) and Prettier (`.prettierrc`) are configured. Run `npx eslint <file>` or `npx prettier --check <file>`
@@ -51,12 +47,10 @@ ESLint (`eslint.config.js`) and Prettier (`.prettierrc`) are configured. Run `np
 | `src/models/circadian/csf/index.ts`              | Circular state-space filter algorithm (`csf-v1`) — see module header for structure    |
 | `src/models/periodogram.ts`                      | Phase coherence periodogram (windowed weighted Rayleigh test)                         |
 | `src/models/actogramData.ts`                     | Row building (`buildActogramRows` for calendar, `buildTauRows` for custom period)     |
-| `src/models/overlayPath.ts`                      | Manual overlay types (`OverlayControlPoint`, `OverlayDay`) + `interpolateOverlay()`   |
 | `src/utils/exportPNG.ts`                         | PNG export: composites actogram + periodogram + header/legend into downloadable image |
-| `src/components/DataToolbar.tsx`                 | Auth buttons, data-source dropdown, fetch/stop, import/export, PNG, overlay export    |
-| `src/components/VisualizationControls.tsx`       | Display toggles, algorithm selector, color mode, row height/width, forecast controls  |
+| `src/components/DataToolbar.tsx`                 | Auth buttons, data-source dropdown, fetch/stop, import/export, PNG export             |
+| `src/components/VisualizationControls.tsx`       | Display toggles, dev algorithm selector, color mode, row height/width, forecast       |
 | `src/components/Actogram/useActogramRenderer.ts` | Canvas rendering engine for the actogram                                              |
-| `src/components/Actogram/useOverlayEditor.ts`    | Interactive overlay editor hook (click/drag/delete control points)                    |
 
 ## Conventions
 
@@ -65,7 +59,7 @@ ESLint (`eslint.config.js`) and Prettier (`.prettierrc`) are configured. Run `np
 - **Two frames, deliberately** — a record's `startTimeOffsetMinutes` is the zone it was *recorded* in (may change mid-series when the subject travels); `referenceOffset(records)` gives the one shared frame for the actogram grid. Day anchors in the circadian models use the record's own offset so a DST change yields a 23/25 h step that still rounds to the correct day
 - **Day boundaries go through `zonedDayStartMs`/`zonedDateStr`**, never `setHours(0,0,0,0)` or `new Date(dateStr + "T00:00:00")` — a fixed offset also makes every day exactly 24 h, removing the DST skew local-midnight arithmetic suffered from
 - **Legacy data fallback** — `SleepRecord` requires both offset fields. Exports predating offset tracking and raw API points missing them adopt `hostOffsetAt(instant)`, the DST-aware host zone for that exact date, which reproduces the pre-timezone placement bit for bit. The IndexedDB cache stores the raw wire objects, so cached data recovers its real offsets with no migration
-- **Viz settings persist** via `usePersistedState` hook (localStorage keys prefixed `viz.`, including `viz.circadianModel`). Non-viz settings use a `fetch.` prefix — `fetch.dataSourceFamily` is validated with `isDataSourceFamilyId()` on read, so a stale or hand-edited value falls back to the default instead of reaching the API
+- **Viz settings persist** via `usePersistedState` hook (localStorage keys prefixed `viz.`, including `viz.circadianModel`, which falls back to `DEFAULT_ALGORITHM_ID` (`circular-ssm-v1`) if an unknown value is stored). Non-viz settings use a `fetch.` prefix — `fetch.dataSourceFamily` is validated with `isDataSourceFamilyId()` on read, so a stale or hand-edited value falls back to the default instead of reaching the API
 - **Algorithm registry** — `CircadianAlgorithm` interface defines `id`, `name`, `description`, `analyze()`; algorithms register via `registerAlgorithm()` at module load
 - **IndexedDB caching** — raw API records cached per-user; incremental fetch only retrieves newer records
 - **The cache must never block loading** — `indexedDB.open` has *three* outcomes: when another connection holds an older version the request fires `blocked` and then settles **neither** way, so an unhandled `blocked` leaves the promise pending forever (symptom: the fetch sticks on "Loading cached data..."). Only the *first* blocked open reports it; later opens queue silently and emit nothing. `getDb()` therefore rejects on `blocked` and latches `blocked = true`, disabling the cache for the rest of the page load — every reader already degrades to "nothing cached". The next page load resets the latch. Covered by `cacheFailOpen.test.ts`, which needs `fake-indexeddb` plus `@vitest-environment jsdom`
@@ -79,9 +73,7 @@ ESLint (`eslint.config.js`) and Prettier (`.prettierrc`) are configured. Run `np
 - **Row ordering** — `buildActogramRows` returns rows newest-first by default (pass `sortDirection: "oldest"` for oldest-first); double-plot uses next-day data (row `i-1` for newest-first, row `i+1` for oldest-first)
 - **Double-plot layer semantics** — sleep blocks and schedule overlay use next-day data on the right half; circadian overlay duplicates same-day data (tooltip uses `hour % 24` hit-testing)
 - **`nightStartHour`/`nightEndHour`** can be negative or >24 (`normalizedMid ± halfDur`); always normalize with `((h % 24) + 24) % 24` before rendering
-- **Renderer draw order** — circadian overlay → schedule overlay → sleep blocks → date labels → editor overlay; later layers paint over earlier ones
-- **Overlay editor** — distinct edit mode (calendar mode only, disabled in tau mode); control points persist via `usePersistedState`; manual overlay renders in cyan, algorithm overlay dimmed as reference; "Export with overlay" produces ground-truth JSON with both `sleep` and `overlay` arrays
-- **Ground-truth test data** — `test-data/` is a gitignored independent git repo; each subdirectory contains `sleep.json` + `overlay.json` pairs; `circadian.groundtruth.test.ts` iterates all pairs and scores algorithm output against manual overlays (skips gracefully if directory missing). A file without an `overlay` key is raw data rather than a scored pair, and is skipped
+- **Renderer draw order** — circadian overlay → schedule overlay → sleep blocks → date labels; later layers paint over earlier ones
 - **Tests** — Vitest, co-located in `__tests__/` dirs next to source; test files excluded from `tsc -b` build via `tsconfig.json` exclude; `_internals` barrel export exposes private helpers for unit testing (tree-shaken from production)
 - **Test categories** — `correctness:` tests hard-fail on violations; `benchmark:` tests log `BENCHMARK` lines with soft targets but only hard-fail on catastrophic guards
 - **Hard drift limits** — `localDrift` must be in [-1.5, +3.0] h/day (i.e. `localTau` in [22.5, 27.0]); enforced by `assertHardDriftLimits()` across all tests

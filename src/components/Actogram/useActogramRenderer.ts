@@ -4,7 +4,6 @@ import type { ActogramRow } from "../../models/actogramData";
 import { type CircadianDay } from "../../models/circadian";
 import type { SleepLevelEntry } from "../../api/types";
 import type { ScheduleEntry } from "../../AppContextDef";
-import type { OverlayDay } from "../../models/overlayPath";
 import {
     MS_PER_DAY,
     MS_PER_HOUR,
@@ -124,18 +123,10 @@ function zonedHourOfDay(ms: number, offsetMinutes: number): number {
 export function useActogramRenderer(
     rows: ActogramRow[],
     circadian: CircadianDay[],
-    config: Partial<ActogramConfig> = {},
-    options: {
-        manualOverlayDays?: OverlayDay[];
-        overlayEditMode?: boolean;
-        editorDraw?: (ctx: CanvasRenderingContext2D, xScale: (h: number) => number, plotTop: number) => void;
-        canvasRef?: React.RefObject<HTMLCanvasElement | null>;
-    } = {}
+    config: Partial<ActogramConfig> = {}
 ) {
-    const internalRef = useRef<HTMLCanvasElement>(null);
-    const canvasRef = options.canvasRef ?? internalRef;
+    const canvasRef = useRef<HTMLCanvasElement>(null);
     const [resizeKey, setResizeKey] = useState(0);
-    const [dragRedrawKey, setDragRedrawKey] = useState(0);
 
     const cfg = useMemo<ActogramConfig>(() => {
         const merged = { ...DEFAULT_CONFIG, ...config };
@@ -288,14 +279,6 @@ export function useActogramRenderer(
 
     useEffect(() => {
         const canvas = canvasRef.current;
-        if (!canvas) return;
-        const handleEditorDrag = () => setDragRedrawKey((k) => k + 1);
-        canvas.addEventListener("editor-drag", handleEditorDrag);
-        return () => canvas.removeEventListener("editor-drag", handleEditorDrag);
-    }, [canvasRef, rows.length > 0]);
-
-    useEffect(() => {
-        const canvas = canvasRef.current;
         if (!canvas || rows.length === 0) return;
 
         const dpr = window.devicePixelRatio || 1;
@@ -379,75 +362,7 @@ export function useActogramRenderer(
 
         // Draw circadian overlay
         // Circadian overlay duplicates same day's prediction on both halves
-        const hasManualOverlay = (options.manualOverlayDays?.length ?? 0) > 0;
-
-        // When manual overlay exists AND edit mode is on, draw algorithm overlay dimmed as reference
-        if (hasManualOverlay && options.overlayEditMode && circadian.length > 0) {
-            const circadianMapDim = new Map<string, CircadianDay>();
-            for (const cd of circadian) circadianMapDim.set(cd.date, cd);
-            for (let i = 0; i < rows.length; i++) {
-                const row = rows[i]!;
-                const rowDateKey = row.date.slice(0, 10);
-                const cd = circadianMapDim.get(rowDateKey);
-                if (!cd || cd.isGap) continue;
-                const y = plotTop + i * cfg.rowHeight;
-                ctx.fillStyle = `rgba(168, 85, 247, 0.05)`;
-                if (!tauMode) {
-                    let nightStart = ((cd.nightStartHour % 24) + 24) % 24;
-                    let nightEnd = ((cd.nightEndHour % 24) + 24) % 24;
-                    if (nightEnd < nightStart) {
-                        ctx.fillRect(xScale(nightStart), y, xScale(24) - xScale(nightStart), cfg.rowHeight);
-                        ctx.fillRect(xScale(0), y, xScale(nightEnd) - xScale(0), cfg.rowHeight);
-                    } else {
-                        ctx.fillRect(xScale(nightStart), y, xScale(nightEnd) - xScale(nightStart), cfg.rowHeight);
-                    }
-                    if (cfg.doublePlot) {
-                        nightStart += 24;
-                        nightEnd += 24;
-                        if (nightEnd < nightStart) {
-                            ctx.fillRect(xScale(nightStart), y, xScale(48) - xScale(nightStart), cfg.rowHeight);
-                            ctx.fillRect(xScale(24), y, xScale(nightEnd) - xScale(24), cfg.rowHeight);
-                        } else {
-                            ctx.fillRect(xScale(nightStart), y, xScale(nightEnd) - xScale(nightStart), cfg.rowHeight);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Draw manual overlay (cyan) if present, otherwise draw algorithm overlay (purple)
-        if (hasManualOverlay) {
-            const manualMap = new Map<string, OverlayDay>();
-            for (const od of options.manualOverlayDays!) manualMap.set(od.date, od);
-
-            for (let i = 0; i < rows.length; i++) {
-                const row = rows[i]!;
-                const rowDateKey = row.date.slice(0, 10);
-                const od = manualMap.get(rowDateKey);
-                if (!od) continue;
-                const y = plotTop + i * cfg.rowHeight;
-                ctx.fillStyle = "rgba(6, 182, 212, 0.3)"; // cyan
-
-                let nightStart = ((od.nightStartHour % 24) + 24) % 24;
-                let nightEnd = ((od.nightEndHour % 24) + 24) % 24;
-                if (nightEnd < nightStart) {
-                    ctx.fillRect(xScale(nightStart), y, xScale(24) - xScale(nightStart), cfg.rowHeight);
-                    ctx.fillRect(xScale(0), y, xScale(nightEnd) - xScale(0), cfg.rowHeight);
-                } else {
-                    ctx.fillRect(xScale(nightStart), y, xScale(nightEnd) - xScale(nightStart), cfg.rowHeight);
-                }
-                if (cfg.doublePlot) {
-                    nightStart += 24;
-                    nightEnd += 24;
-                    if (nightEnd < nightStart) {
-                        ctx.fillRect(xScale(nightStart), y, xScale(48) - xScale(nightStart), cfg.rowHeight);
-                        ctx.fillRect(xScale(24), y, xScale(nightEnd) - xScale(24), cfg.rowHeight);
-                    } else {
-                        ctx.fillRect(xScale(nightStart), y, xScale(nightEnd) - xScale(nightStart), cfg.rowHeight);
-                    }
-                }
-            }
-        } else if (circadian.length > 0) {
+        if (circadian.length > 0) {
             const circadianMap = new Map<string, CircadianDay>();
             for (const cd of circadian) {
                 circadianMap.set(cd.date, cd);
@@ -687,26 +602,7 @@ export function useActogramRenderer(
                 ctx.fillText(row.date, plotLeft - 6, y);
             }
         }
-
-        // Editor overlay (control points + path line)
-        if (options.editorDraw) {
-            options.editorDraw(ctx, xScale, plotTop);
-        }
-    }, [
-        rows,
-        circadian,
-        cfg,
-        hoursPerRow,
-        offsetMinutes,
-        tauMode,
-        baseHours,
-        nextDayOffset,
-        options.manualOverlayDays,
-        options.overlayEditMode,
-        options.editorDraw,
-        resizeKey,
-        dragRedrawKey,
-    ]);
+    }, [rows, circadian, cfg, hoursPerRow, offsetMinutes, tauMode, baseHours, nextDayOffset, resizeKey]);
 
     return { canvasRef, getTooltipInfo };
 }

@@ -1,6 +1,5 @@
-import { useState, useCallback, useMemo, useRef } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { useActogramRenderer } from "./useActogramRenderer";
-import { useOverlayEditor, EDITOR_GUTTER } from "./useOverlayEditor";
 import { buildActogramRows, buildTauRows } from "../../models/actogramData";
 import { useAppContext } from "../../useAppContext";
 
@@ -17,10 +16,6 @@ export default function Actogram() {
         forecastDisabled,
         showSchedule,
         scheduleEntries,
-        overlayEditMode,
-        overlayControlPoints,
-        setOverlayControlPoints,
-        manualOverlayDays,
         sortDirection,
         showDateLabels,
     } = useAppContext();
@@ -37,16 +32,9 @@ export default function Actogram() {
 
     const circadianDays = showCircadian ? circadianAnalysis.days : [];
 
-    // Editor is active only in calendar mode with circadian overlay shown
-    const editorActive = import.meta.env.DEV && overlayEditMode && showCircadian && tauHours === 24;
-
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-
-    // Base left margin depends on label visibility and row-width mode.
-    // Editor gutter is added on top when the overlay editor is active.
-    const labelMargin = !showDateLabels ? 16 : tauHours !== 24 ? 110 : 80;
+    // Left margin depends on label visibility and row-width mode.
+    const leftMargin = !showDateLabels ? 16 : tauHours !== 24 ? 110 : 80;
     const sideMargin = 16;
-    const leftMargin = editorActive ? labelMargin + EDITOR_GUTTER : labelMargin;
 
     const rendererConfig = useMemo(
         () => ({
@@ -75,35 +63,7 @@ export default function Actogram() {
         ]
     );
 
-    const editorConfig = useMemo(
-        () => ({
-            doublePlot,
-            rowHeight: effectiveRowHeight,
-            colorMode,
-            tauHours,
-            leftMargin,
-            topMargin: 30,
-            rightMargin: sideMargin,
-            bottomMargin: 20,
-        }),
-        [doublePlot, effectiveRowHeight, colorMode, tauHours, leftMargin, sideMargin]
-    );
-
-    const editor = useOverlayEditor(
-        canvasRef,
-        rows,
-        editorConfig,
-        overlayControlPoints,
-        setOverlayControlPoints,
-        editorActive
-    );
-
-    const { getTooltipInfo } = useActogramRenderer(rows, circadianDays, rendererConfig, {
-        manualOverlayDays: manualOverlayDays.length > 0 ? manualOverlayDays : undefined,
-        overlayEditMode: editorActive,
-        editorDraw: editorActive ? editor.drawEditor : undefined,
-        canvasRef,
-    });
+    const { canvasRef, getTooltipInfo } = useActogramRenderer(rows, circadianDays, rendererConfig);
 
     const [tooltip, setTooltip] = useState<{
         x: number;
@@ -113,24 +73,17 @@ export default function Actogram() {
 
     const handleMouseMove = useCallback(
         (e: React.MouseEvent<HTMLCanvasElement>) => {
-            // In edit mode, forward to editor first (for drag handling)
-            if (editorActive) {
-                editor.onMouseMove(e);
-            }
-            // Always do tooltip hit-testing (sleep records only in edit mode)
             const rect = e.currentTarget.getBoundingClientRect();
             const x = e.clientX - rect.left;
             const y = e.clientY - rect.top;
             const info = getTooltipInfo(x, y);
-            // In edit mode, only show tooltip for sleep records (has "start" key), not bare date-only
-            const showTip = info && (!editorActive || "start" in info);
-            if (showTip) {
+            if (info) {
                 setTooltip({ x: e.clientX, y: e.clientY, info });
             } else {
                 setTooltip(null);
             }
         },
-        [getTooltipInfo, editorActive, editor.onMouseMove]
+        [getTooltipInfo]
     );
 
     const handleMouseLeave = useCallback(() => setTooltip(null), []);
@@ -141,10 +94,7 @@ export default function Actogram() {
                 id="actogram-canvas"
                 ref={canvasRef}
                 className="w-full cursor-crosshair"
-                onMouseDown={editorActive ? editor.onMouseDown : undefined}
                 onMouseMove={handleMouseMove}
-                onMouseUp={editorActive ? editor.onMouseUp : undefined}
-                onContextMenu={editorActive ? editor.onContextMenu : undefined}
                 onMouseLeave={handleMouseLeave}
             />
             {tooltip && (
