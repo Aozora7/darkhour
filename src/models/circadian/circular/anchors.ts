@@ -31,6 +31,13 @@ function resolveStartOffset(record: SleepRecord, fallbackOffset: OffsetMinutes):
     return Number.isFinite(startMs) ? hostOffsetAt(startMs) : fallbackOffset;
 }
 
+export function usesRealStartDateIndexing(records: SleepRecord[], fallbackOffset: OffsetMinutes): boolean {
+    return records.every((record) => {
+        const offset = resolveStartOffset(record, fallbackOffset);
+        return zonedDateStr(record.startTime.getTime(), offset) === record.dateOfSleep;
+    });
+}
+
 /**
  * Extracts multi-sleep local-clock anchors for one segment.
  *
@@ -52,10 +59,7 @@ export function prepareCircularSsmAnchors(
 ): CircularSsmAnchor[] {
     if (records.length === 0) return [];
 
-    const usesRealStartDateIndexing = records.every((record) => {
-        const offset = resolveStartOffset(record, fallbackOffset);
-        return zonedDateStr(record.startTime.getTime(), offset) === record.dateOfSleep;
-    });
+    const realStartDate = usesRealStartDateIndexing(records, fallbackOffset);
 
     const globalFirstDateUtcMs = zonedDayStartMs(globalFirstDate, 0);
     const anchors: CircularSsmAnchor[] = [];
@@ -70,7 +74,7 @@ export function prepareCircularSsmAnchors(
 
         let anchorDate: string;
         let clockHour: number;
-        if (usesRealStartDateIndexing) {
+        if (realStartDate) {
             const startLocalDate = zonedDateStr(record.startTime.getTime(), startOffset);
             const midOffset =
                 endOffset !== startOffset && zonedDateStr(midpointMs, endOffset) !== startLocalDate

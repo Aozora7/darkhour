@@ -16,9 +16,16 @@ import type { CircularSsmAnalysis, CircularSsmAnchor, CircularSsmConfig } from "
 import { CIRCULAR_SSM_ALGORITHM_ID, DEFAULT_CIRCULAR_SSM_CONFIG, validateCircularSsmConfig } from "./types";
 import { smoothDurations } from "../durationSmoothing";
 import { splitIntoSegments } from "../segments";
-import { prepareCircularSsmAnchors } from "./anchors";
+import { prepareCircularSsmAnchors, usesRealStartDateIndexing } from "./anchors";
 import { inferCircularSsmSegment } from "./inference";
-import { addDaysToDateStr, referenceOffset, type OffsetMinutes } from "../../../utils/zonedTime";
+import {
+    MS_PER_DAY,
+    addDaysToDateStr,
+    referenceOffset,
+    zonedDateStr,
+    zonedDayStartMs,
+    type OffsetMinutes,
+} from "../../../utils/zonedTime";
 
 export { CIRCULAR_SSM_ALGORITHM_ID, DEFAULT_CIRCULAR_SSM_CONFIG };
 export type { CircularSsmAnalysis, CircularSsmConfig } from "./types";
@@ -57,6 +64,35 @@ function gapDay(date: string): CircadianDay {
     };
 }
 
+function computeLastRecordDay(
+    records: SleepRecord[],
+    globalFirstDate: string,
+    fallbackOffset: OffsetMinutes,
+    realStartDate: boolean
+): number {
+    const globalFirstDateUtcMs = zonedDayStartMs(globalFirstDate, 0);
+    let maxDay = -Infinity;
+
+    if (realStartDate) {
+        let maxEndMs = -Infinity;
+        for (const record of records) {
+            const endMs = record.endTime.getTime();
+            if (endMs > maxEndMs) maxEndMs = endMs;
+        }
+        if (Number.isFinite(maxEndMs)) {
+            const endDate = zonedDateStr(maxEndMs, fallbackOffset);
+            maxDay = Math.round((zonedDayStartMs(endDate, 0) - globalFirstDateUtcMs) / MS_PER_DAY);
+        }
+    } else {
+        for (const record of records) {
+            const day = Math.round((zonedDayStartMs(record.dateOfSleep, 0) - globalFirstDateUtcMs) / MS_PER_DAY);
+            if (day > maxDay) maxDay = day;
+        }
+    }
+
+    return maxDay;
+}
+
 function analyzeSegment(
     records: SleepRecord[],
     globalFirstDate: string,
@@ -69,7 +105,12 @@ function analyzeSegment(
     if (distinctDays.size < 2) return null;
 
     const firstDay = anchors[0]!.dayNumber;
-    const dataEndDay = anchors[anchors.length - 1]!.dayNumber;
+    // Extend observed days through the last record's day (not just the last
+    // anchor's) so trailing short/fragmented sleeps stay observed days and
+    // forecasts align with the actogram's post-data rows.
+    const realStartDate = usesRealStartDateIndexing(records, fallbackOffset);
+    const lastRecordDay = computeLastRecordDay(records, globalFirstDate, fallbackOffset, realStartDate);
+    const dataEndDay = Math.max(anchors[anchors.length - 1]!.dayNumber, lastRecordDay);
     const states = inferCircularSsmSegment(anchors, firstDay, dataEndDay, extraDays, config);
     if (states.length === 0) return null;
 
@@ -128,13 +169,24 @@ export function analyzeCircadianCircularSsm(
     const globalFirstDate = sorted[0]!.dateOfSleep;
     const recordSegments = splitIntoSegments(sorted);
 
+    // Assign forecast days to the latest segment that has enough anchors to be
+    // analyzed, so a trailing isolated record after a gap doesn't drop forecasts.
+    let lastAnalyzableIndex = -1;
+    for (let index = recordSegments.length - 1; index >= 0; index--) {
+        const anchors = prepareCircularSsmAnchors(recordSegments[index]!, globalFirstDate, fallbackOffset);
+        if (new Set(anchors.map((a) => a.dayNumber)).size >= 2) {
+            lastAnalyzableIndex = index;
+            break;
+        }
+    }
+
     const segments: SegmentResult[] = [];
     for (let index = 0; index < recordSegments.length; index++) {
         const result = analyzeSegment(
             recordSegments[index]!,
             globalFirstDate,
             fallbackOffset,
-            index === recordSegments.length - 1 ? extraDays : 0,
+            index === lastAnalyzableIndex ? extraDays : 0,
             config
         );
         if (result !== null) segments.push(result);

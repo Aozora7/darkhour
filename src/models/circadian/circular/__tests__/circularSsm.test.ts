@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { SleepRecord } from "../../../../api/types";
 import { analyzeWithAlgorithm, DEFAULT_ALGORITHM_ID } from "../../index";
 import { analyzeCircadianCircularSsm, CIRCULAR_SSM_ALGORITHM_ID } from "../index";
+import { buildActogramRows } from "../../../actogramData";
 import { generateSyntheticRecords } from "../../../__tests__/fixtures/synthetic";
 import { addDaysToDateStr, MS_PER_HOUR, zonedDateStr, zonedDayStartMs } from "../../../../utils/zonedTime";
 
@@ -299,5 +300,105 @@ describe("circular-ssm-v1 analyzer", () => {
 
         expect(Math.abs(entrainedDrift)).toBeLessThan(0.15);
         expect(releasedDrift).toBeGreaterThan(0.75);
+    });
+
+    it("starts forecasts after trailing short sleeps and aligns with actogram rows", () => {
+        // 15 days of full 8h sleeps (anchors), followed by 3 days of short (<4h) biphasic sleeps (non-anchors).
+        const start = "2026-12-08";
+        const records: SleepRecord[] = [];
+        for (let day = 0; day < 15; day++) {
+            const date = addDaysToDateStr(start, day);
+            const startMs = zonedDayStartMs(date, 120) + 4 * MS_PER_HOUR;
+            records.push(
+                makeSleepRecord({
+                    logId: 1000 + day,
+                    dateOfSleep: date,
+                    startTime: new Date(startMs),
+                    endTime: new Date(startMs + 8 * MS_PER_HOUR),
+                    durationMs: 8 * MS_PER_HOUR,
+                    durationHours: 8,
+                    sleepScore: 0.9,
+                    startTimeOffsetMinutes: 120,
+                    endTimeOffsetMinutes: 120,
+                })
+            );
+        }
+        // Dec 23, Dec 24, Dec 25: short sleeps (<4h) that don't qualify as anchors.
+        for (let day = 15; day < 18; day++) {
+            const date = addDaysToDateStr(start, day);
+            const bout1Start = zonedDayStartMs(date, 120) + 11 * MS_PER_HOUR;
+            const bout2Start = zonedDayStartMs(date, 120) + 19 * MS_PER_HOUR;
+            records.push(
+                makeSleepRecord({
+                    logId: 2000 + day * 2,
+                    dateOfSleep: date,
+                    startTime: new Date(bout1Start),
+                    endTime: new Date(bout1Start + 3.5 * MS_PER_HOUR),
+                    durationMs: 3.5 * MS_PER_HOUR,
+                    durationHours: 3.5,
+                    sleepScore: 0.6,
+                    startTimeOffsetMinutes: 120,
+                    endTimeOffsetMinutes: 120,
+                }),
+                makeSleepRecord({
+                    logId: 2001 + day * 2,
+                    dateOfSleep: date,
+                    startTime: new Date(bout2Start),
+                    endTime: new Date(bout2Start + 3.5 * MS_PER_HOUR),
+                    durationMs: 3.5 * MS_PER_HOUR,
+                    durationHours: 3.5,
+                    sleepScore: 0.6,
+                    isMainSleep: false,
+                    startTimeOffsetMinutes: 120,
+                    endTimeOffsetMinutes: 120,
+                })
+            );
+        }
+
+        const extraDays = 7;
+        const analysis = analyzeCircadianCircularSsm(records, extraDays);
+        const rows = buildActogramRows(records, extraDays, "oldest");
+
+        const observed = analysis.days.filter((d) => !d.isGap && !d.isForecast);
+        const forecast = analysis.days.filter((d) => d.isForecast);
+
+        expect(observed[observed.length - 1]!.date).toBe("2026-12-25");
+        expect(forecast).toHaveLength(extraDays);
+        expect(forecast[0]!.date).toBe("2026-12-26");
+        expect(forecast[forecast.length - 1]!.date).toBe("2027-01-01");
+        expect(forecast[forecast.length - 1]!.date).toBe(rows[rows.length - 1]!.date);
+    });
+
+    it("starts forecasts after the end date when the final sleep crosses midnight", () => {
+        // 15 days of 18:00-02:00 sleep: midpoint is 22:00 on start date, but sleep ends on the next calendar day.
+        const start = "2026-12-10";
+        const records: SleepRecord[] = [];
+        for (let day = 0; day < 15; day++) {
+            const date = addDaysToDateStr(start, day);
+            const startMs = zonedDayStartMs(date, 0) + 18 * MS_PER_HOUR;
+            records.push(
+                makeSleepRecord({
+                    logId: 3000 + day,
+                    dateOfSleep: date,
+                    startTime: new Date(startMs),
+                    endTime: new Date(startMs + 8 * MS_PER_HOUR),
+                    durationMs: 8 * MS_PER_HOUR,
+                    durationHours: 8,
+                    sleepScore: 0.9,
+                    startTimeOffsetMinutes: 0,
+                    endTimeOffsetMinutes: 0,
+                })
+            );
+        }
+
+        const extraDays = 5;
+        const analysis = analyzeCircadianCircularSsm(records, extraDays);
+        const rows = buildActogramRows(records, extraDays, "oldest");
+        const forecast = analysis.days.filter((d) => d.isForecast);
+
+        // Last sleep starts 2026-12-24 18:00 and ends 2026-12-25 02:00 -> forecast starts 2026-12-26.
+        expect(forecast).toHaveLength(extraDays);
+        expect(forecast[0]!.date).toBe("2026-12-26");
+        expect(forecast[forecast.length - 1]!.date).toBe(rows[rows.length - 1]!.date);
     });
 });
